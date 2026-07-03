@@ -121,3 +121,4 @@ The scaffold repo intentionally stays *lean* — it's the reusable starting poin
 ## License
 
 Internal use. Adapt as needed.
+# forecasting-app
