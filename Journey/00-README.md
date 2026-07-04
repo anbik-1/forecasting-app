@@ -19,8 +19,11 @@
 | 06 | `06-decision-log.md` | ongoing | Running log — appended every time a decision is made |
 | 07 | `07-glossary.md` | 3 min | Cardamom grades, forecasting terms, acronyms explained |
 | 08 | `08-mvp-zero-milestone.md` | 5 min | **MVP-Zero shipped — first working forecast, what was proven** |
+| 09 | `09-honest-status.md` | 5 min | **HONEST STATUS: 15% done, 85% remaining, itemized checklist** |
 
-Total: ~35 min to fully catch up on where this project stands.
+Total: ~40 min to fully catch up on where this project stands.
+
+**For a fast status check: read only file 09.**
 
 ---
 
