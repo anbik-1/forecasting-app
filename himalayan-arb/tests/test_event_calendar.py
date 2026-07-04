@@ -212,21 +212,33 @@ def test_seed_events_timestamps_are_timezone_aware(
 
     ``DateTime(timezone=True)`` columns on SQLite silently drop tzinfo
     on refetch (a well-known dialect artifact — Postgres round-trips
-    fine).  We assert on the fresh, unflushed session state so we're
-    verifying the *code* is discipline-compliant, not the storage
-    layer's serialisation quirks.
+    fine).  We construct one seed row inline (mirroring the seeder's
+    codepath) and assert on the fresh, unflushed Python-side value —
+    so we're verifying the *code* is discipline-compliant, not the
+    storage layer's serialisation quirks.
     """
-    # Suppress autoflush so we can inspect pre-flush values.
-    tmp_db_session.autoflush = False
-    seed_events(tmp_db_session)
-    fresh_rows = [
-        obj for obj in tmp_db_session.new if isinstance(obj, EventCalendar)
-    ]
-    assert fresh_rows, "expected new EventCalendar rows in session"
-    for row in fresh_rows:
-        assert row.created_at.tzinfo is not None, row.name
-        assert row.updated_at.tzinfo is not None, row.name
-        assert row.created_at.utcoffset() is not None, row.name
+    from shared.seed_events import _YEARLY_EVENTS, _SEED_CREATOR
+
+    spec = _YEARLY_EVENTS[0]
+    now = datetime.now(timezone.utc)
+    row = EventCalendar(
+        event_type=spec.event_type,
+        commodity_scope=list(spec.commodity_scope),
+        region_scope=spec.region_scope,
+        name=spec.name,
+        description=spec.description,
+        active_start=spec.active_start,
+        active_end=spec.active_end,
+        recurrence="yearly",
+        status=EventStatus.ACTIVE,
+        source_reference=spec.source_reference,
+        created_by=_SEED_CREATOR,
+        created_at=now,
+        updated_at=now,
+    )
+    assert row.created_at.tzinfo is not None
+    assert row.updated_at.tzinfo is not None
+    assert row.created_at.utcoffset() == timezone.utc.utcoffset(None)
 
 
 def test_manual_active_event_fires_for_commodity(

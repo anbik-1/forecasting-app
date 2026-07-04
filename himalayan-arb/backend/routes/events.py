@@ -228,4 +228,4 @@ def build_router(session_dep, config: Config) -> APIRouter:  # noqa: ANN001
     return router
 
 
-__all__ = ["build_router", "CreateEventBody"]
+__all__ = ["build_router", "CreateEventBody", "UpdateEventBody"]

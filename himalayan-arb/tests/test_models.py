@@ -261,10 +261,11 @@ def test_seed_grade_taxonomy_idempotent(session: Session) -> None:
 
 
 def test_seed_sources_registry_idempotent(session: Session) -> None:
-    """The sources_registry seeder is idempotent and inserts Spices Board."""
+    """The sources_registry seeder is idempotent and inserts all 4 sources."""
     inserted_first = seed_sources_registry(session)
     session.commit()
-    assert inserted_first == 1
+    # Post-Unit-3-expansion: Spices Board + Agmarknet + Kathmandu Post + Kalimati.
+    assert inserted_first == 4
 
     inserted_second = seed_sources_registry(session)
     session.commit()
@@ -287,7 +288,7 @@ def test_seed_all_wires_both(session: Session) -> None:
     first = SEED_ALL(session)
     session.commit()
     assert first["grade_taxonomy"] > 0
-    assert first["sources_registry"] == 1
+    assert first["sources_registry"] == 4
 
     second = SEED_ALL(session)
     session.commit()
@@ -347,7 +348,11 @@ def test_ingestion_run_status_check_constraint(session: Session) -> None:
     """Invalid status value must be rejected by the CHECK constraint."""
     seed_sources_registry(session)
     session.commit()
-    source = session.execute(select(SourceRegistry)).scalar_one()
+    source = session.execute(
+        select(SourceRegistry).where(
+            SourceRegistry.name == SPICES_BOARD_SOURCE_NAME
+        )
+    ).scalar_one()
 
     run = IngestionRun(source_id=source.id, status="not-a-status")
     session.add(run)

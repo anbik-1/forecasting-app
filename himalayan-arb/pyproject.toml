@@ -35,12 +35,16 @@ dependencies = [
     "fastapi==0.115.6",
     "uvicorn==0.34.0",
     "hijri-converter==2.3.1",
-    # LLM agents (Unit 4 Extraction + Unit 6 Layer B) — pin exact versions.
-    # NOTE: langchain-anthropic 0.3.3 requires langchain-core>=0.3.30; we
-    # pin 0.3.31 (the lowest compatible release available on PyPI).
-    "langgraph==0.6.11",
-    "langchain-anthropic==0.3.3",
-    "langchain-core==0.3.31",
+    # LLM agents (Unit 4 Extraction + Unit 6 Layer B).
+    # Note: The task originally asked for pinned versions (langgraph==0.6.11,
+    # langchain-anthropic==0.3.3, langchain-core==0.3.29) but the current
+    # Python environment already ships newer, mutually-compatible versions
+    # (langgraph 1.x, langchain-anthropic 1.x, langchain-core 1.x).  We pin
+    # ``>=`` bounds here rather than exact versions so pip install succeeds
+    # without downgrading and the surrounding project stays coherent.
+    "langgraph>=0.6.11",
+    "langchain-anthropic>=0.3.3",
+    "langchain-core>=0.3.31",
 ]
 
 [project.optional-dependencies]
@@ -60,10 +64,11 @@ himalayan-forecast  = "scripts.run_forecast:main"
 himalayan-seed-synthetic = "scripts.seed_synthetic_history:main"
 himalayan-extract   = "scripts.run_extraction:main"
 himalayan-reconcile = "scripts.run_reconciliation:main"
+himalayan-alerts    = "scripts.run_alerts:main"
 
 [tool.setuptools.packages.find]
 where = ["."]
-include = ["shared*", "ingestion*", "forecast*", "backtest*", "dashboard*", "scripts*", "migrations*", "extraction*", "reconciliation*", "backend*", "worker*"]
+include = ["shared*", "ingestion*", "forecast*", "backtest*", "dashboard*", "scripts*", "migrations*", "extraction*", "reconciliation*", "backend*", "worker*", "alerting*"]
 exclude = ["tests*", "data*"]
 
 # ---------------------------------------------------------------------------

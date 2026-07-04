@@ -66,6 +66,53 @@ make demo-offline
 
 ---
 
+## Running the Dashboard
+
+The Streamlit dashboard (Dashboard v2, U9) exposes six tabs plus a status
+sidebar.  Start it with `make dashboard` or, for direct invocation:
+
+```bash
+streamlit run dashboard/app.py
+```
+
+Then open <http://localhost:8501>.
+
+**Tab layout**
+
+| # | Tab              | What it shows                                                                                                             |
+|---|------------------|----------------------------------------------------------------------------------------------------------------------------|
+| 1 | Latest Forecasts | One row per (commodity, grade, horizon); filter by any of them; colored confidence badges; **Mark reviewed** action per row; staleness banner. |
+| 2 | Price History    | Line chart per (commodity, grade) with 7d / 30d / 90d / 1y / all zoom; overlays active event-calendar entries; annotates unresolved reconciliation conflicts. |
+| 3 | Raw Facts        | Filterable table of the most recent 200 `price_facts` rows.                                                                |
+| 4 | Conflicts Inbox  | Unresolved reconciliation conflicts with per-row expandable fact detail, category dropdown, **Resolve** with note.         |
+| 5 | Event Calendar   | Read view of active + draft events, colored by `event_type`; **Add event** form (creates as draft); **Approve** / **Expire** buttons. |
+| 6 | Backtest Report  | Latest `backtest_runs` summary (hit-rate / false-positive rate / avg latency); per-event predictions table; **Run new backtest** button (queues a background run and returns a run id). |
+
+**Sidebar**
+
+* System status — DB connected? last successful ingestion?
+* Facts (active) and forecasts totals.
+* LLM cost so far this calendar month (from `llm_calls`).
+* Alert count in the last 24 hours (from `alerts_sent`).
+* MVP-status badge — MVP-Zero / MVP+LLM / MVP+Backtest / Production.
+
+**Alerting**
+
+The alerting subsystem (`alerting/` package) runs alert rules on demand:
+
+```bash
+python -m scripts.run_alerts
+```
+
+Rules include stale-source detection, ingestion-failure streaks, high-confidence
+forecast announcements (suppressed when unresolved conflicts touch the same
+commodity/grade), conflict-age warnings, and an LLM daily-cost ceiling.  Alerts
+are deduplicated against `alerts_sent` inside a 24-hour window and dispatched
+via any configured channel (stdout, log file, SES email, Telegram, Slack).
+Missing channel configuration is a no-op with a warning — never a crash.
+
+---
+
 ## Directory guide
 
 ```

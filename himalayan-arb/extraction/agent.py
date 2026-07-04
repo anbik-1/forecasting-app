@@ -21,6 +21,7 @@ happens lazily inside the client itself).
 
 from __future__ import annotations
 
+import re
 from datetime import UTC, datetime
 from typing import TypedDict
 
@@ -51,13 +52,16 @@ _log = get_logger(__name__)
 # --------------------------------------------------------------------------- #
 # Deterministic rule-based disambiguation cues.  These fire BEFORE the LLM so
 # obvious cases don't burn a Claude call.
+#
+# Cues are matched with word boundaries so that e.g. 'amomum' does NOT
+# accidentally match inside 'cardamomum' (the Elettaria species-name).
 # --------------------------------------------------------------------------- #
 
 AMOMUM_CUES: frozenset[str] = frozenset(
     {
         "large cardamom",
         "alaichi",
-        "amomum",
+        "amomum subulatum",
         "black cardamom",
         "nepal",
         "sikkim",
@@ -72,6 +76,7 @@ AMOMUM_CUES: frozenset[str] = frozenset(
         "flcen",
         "kakarbhitta",
         "panitanki",
+        "birtamod",
         "bada dana",
         "badadana",
         "chota dana",
@@ -98,14 +103,30 @@ ELETTARIA_CUES: frozenset[str] = frozenset(
 )
 
 
+def _find_cues(text: str, cues: frozenset[str]) -> list[str]:
+    """Return the subset of ``cues`` that appear in ``text`` with word boundaries.
+
+    Case-insensitive.  Word-boundary matching prevents spurious substring hits
+    (e.g. 'amomum' would otherwise match inside 'cardamomum').
+    """
+    lowered = text.lower()
+    hits: list[str] = []
+    for cue in cues:
+        # ``\b`` in Python's ``re`` treats spaces and non-word chars as
+        # boundaries, so multi-word cues like 'large cardamom' work fine.
+        pattern = r"\b" + re.escape(cue) + r"\b"
+        if re.search(pattern, lowered):
+            hits.append(cue)
+    return hits
+
+
 def _rule_disambiguate(text: str) -> LLMDisambiguation | None:
     """Return a disambiguation *iff* the rules give a clear answer.
 
     Both-clusters-present → return None so the LLM can weigh the cues.
     """
-    lowered = text.lower()
-    amomum_hits = [c for c in AMOMUM_CUES if c in lowered]
-    elettaria_hits = [c for c in ELETTARIA_CUES if c in lowered]
+    amomum_hits = _find_cues(text, AMOMUM_CUES)
+    elettaria_hits = _find_cues(text, ELETTARIA_CUES)
 
     if amomum_hits and not elettaria_hits:
         return LLMDisambiguation(

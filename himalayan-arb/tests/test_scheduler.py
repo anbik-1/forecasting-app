@@ -325,16 +325,20 @@ class TestSchedulerRunForever:
 
         async def counting_fetcher(config: Config):
             call_count["n"] += 1
-            # Advance the clock past the next window so we run every iteration.
-            clock.bump(hours=25.0)
             return (1, 0)
+
+        # Use sleep_fn as the "advance clock between ticks" hook so the
+        # source becomes due on every subsequent iteration.  Spices Board
+        # has a 24h window; we advance 25h between ticks to guarantee.
+        def sleep_and_advance(_seconds: float) -> None:
+            clock.bump(hours=25.0)
 
         sched = Scheduler(
             config=scheduler_db,
             fetchers={SPICES_BOARD_SOURCE_NAME: counting_fetcher},
             tick_seconds=0.0,
             now_fn=clock.now,
-            sleep_fn=lambda _s: None,
+            sleep_fn=sleep_and_advance,
         )
         with session_scope(config=scheduler_db) as session:
             for row in session.execute(select(SourceRegistry)).scalars():
@@ -342,7 +346,8 @@ class TestSchedulerRunForever:
                     row.enabled = False
 
         sched.run_forever(max_iterations=3)
-        # 3 iterations; each advances clock past window ⇒ 3 calls.
+        # 3 iterations; every tick's clock is past the previous last_fetched
+        # window, so every tick calls the fetcher once.
         assert call_count["n"] == 3
 
 

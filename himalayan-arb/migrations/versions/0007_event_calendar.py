@@ -1,4 +1,4 @@
-"""0002 — event_calendar table
+"""0007 — event_calendar table
 
 Adds :class:`shared.models.EventCalendar` to the schema.  The table stores
 recurring calendar events (harvests, festivals, wedding seasons, Ramadan)
@@ -10,8 +10,8 @@ constraint so the DDL is identical on SQLite (MVP-Zero local) and Postgres
 16 (production).  Recurrence is a plain ``String(20)`` with a check
 constraint so operators can propose new patterns without a migration.
 
-Revision ID: 0002
-Revises: 0001
+Revision ID: 0007_ec
+Revises: 0006
 Create Date: 2026-07-04
 """
 from __future__ import annotations
@@ -24,8 +24,8 @@ from alembic import op
 # ---------------------------------------------------------------------------
 # Alembic identifiers
 # ---------------------------------------------------------------------------
-revision: str = "0002"
-down_revision: Union[str, Sequence[str], None] = "0001"
+revision: str = "0007_ec"
+down_revision: Union[str, Sequence[str], None] = "0006"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
