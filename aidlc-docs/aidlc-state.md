@@ -30,10 +30,12 @@
 
 ## Stage Progress
 - [x] Workspace Detection (2026-07-03T21:02:30Z)
-- [ ] Requirements Analysis — IN PROGRESS (parallel research active)
-- [ ] User Stories
-- [ ] Workflow Planning
-- [ ] Application Design
-- [ ] Units Generation
-- [ ] Construction Phase (per-unit)
-- [ ] Build & Test
+- [x] Requirements Analysis (2026-07-03T21:43:00Z)
+- [x] User Stories (2026-07-04T05:43:00Z)
+- [x] Workflow Planning (2026-07-04T05:43:00Z)
+- [x] Application Design (2026-07-04T05:43:00Z)
+- [x] Units Generation (2026-07-04T05:43:00Z)
+- [x] MVP-Zero Construction (2026-07-04T07:10:34Z) — vertical slice: U1 bootstrap + U2 schema + U3 (Spices Board only) + U6 Layer A/C rules-based forecast + U8 Streamlit dashboard, cardamom-only, SQLite-local, 98 tests passing
+- [ ] Per-unit expansion: U3 (Agmarknet, Kathmandu Post RSS), U4 (LLM Extraction), U5 (Reconciliation), U6 Layer B (LLM Reasoning), U7 (Backtest Harness), U9 (Alerting)
+- [ ] Cloud migration: U1 CDK/AWS deploy
+- [ ] Build & Test (full integration + backtest suite)

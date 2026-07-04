@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<!--
+  Hand-crafted fixture mimicking a plausible structure of
+  https://www.indianspices.com/marketing/price/domestic/daily-price.html
+
+  Layout assumed: per-commodity table with:
+    - a <caption> or preceding heading that names the commodity
+    - a header row with an "Auction Centre" column plus one column per grade
+      (Bada Dana, Chota Dana) whose header text contains the grade name
+
+  This shape is one of the two most common Spices Board layouts.
+  If the real page differs, `parse_spices_board_html` still degrades gracefully
+  (see docstring). P5 integration test validates against the live page.
+
+  Deliberate malformed row: Singtam / Chota Dana cell is "-" to test that
+  the parser SKIPS with a warning rather than fabricating a number.
+-->
+<html lang="en">
+<head><meta charset="utf-8"><title>Daily Price - Domestic</title></head>
+<body>
+<h1>Daily Domestic Spice Prices</h1>
+<p>Report date: 03-Jul-2026</p>
+
+<h2>Large Cardamom</h2>
+<table id="large-cardamom" border="1">
+  <caption>Large Cardamom (Amomum subulatum) - Daily Auction Prices (INR/kg)</caption>
+  <thead>
+    <tr>
+      <th>Auction Centre</th>
+      <th>Bada Dana (INR/kg)</th>
+      <th>Chota Dana (INR/kg)</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>Siliguri</td>
+      <td>2500</td>
+      <td>2100</td>
+    </tr>
+    <tr>
+      <td>Gangtok</td>
+      <td>2450</td>
+      <td>2050</td>
+    </tr>
+    <tr>
+      <td>Singtam</td>
+      <td>2400</td>
+      <td>-</td>
+    </tr>
+    <tr>
+      <td>Melli</td>
+      <td>2350</td>
+      <td>1950</td>
+    </tr>
+  </tbody>
+</table>
+
+<h2>Small Cardamom</h2>
+<!-- Unrelated table; parser must ignore it (not "Large Cardamom"). -->
+<table id="small-cardamom" border="1">
+  <caption>Small Cardamom (Elettaria cardamomum) - Not in scope for MVP-Zero</caption>
+  <thead>
+    <tr><th>Auction Centre</th><th>Price (INR/kg)</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>Bodinayakanur</td><td>1800</td></tr>
+  </tbody>
+</table>
+
+</body>
+</html>

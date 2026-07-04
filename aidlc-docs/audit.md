@@ -61,3 +61,11 @@ Key positions baked in:
 **Context**: Inception phase - moving from Requirements to Design.
 
 ---
+
+## Construction Approvals (D-10 through D-15)
+**Timestamp**: 2026-07-04T06:42:37Z
+**User Input**: "D10: Go with C but let me know whether other approach is good or not inthe docuemntation ; 2.D-11. yes go with that name ; D12: sure, if not urgent we can provide later or have clear docuemntation in place to know such that it is needed and it fits there; 3.D13, sure, let me know ; D14; any aws account and region, adjust acoridngly to the aws configuration like sso provided ; make it dynamic as possible like thwe aws account or region or anything and no hardcoded is tolerated;;;; use the agent parallet or swarm"
+**AI Response**: Logged all 6 decisions in Journey/06-decision-log.md. Proceeding with Option C (MVP-first vertical slice) executed via parallel subagent swarm. AWS/config discipline: NO hardcoded values in any code; all region/account/credentials/config resolved dynamically. API keys deferred with clear TODO markers in code + SETUP.md docs. Dispatching Construction Wave 1: 4 parallel subagents (bootstrap, schema, forecast engine, scraper) + 1 integration stage.
+**Context**: Construction phase START. MVP-Zero scope: cardamom-only, Spices Board source only, SQLite local, rules-based forecast, Streamlit dashboard.
+
+---
