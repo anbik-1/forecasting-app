@@ -25,6 +25,12 @@ Environment variables (read from ``.env`` if present, else the process env):
 +-------------------------------------+---------------------------------------------+----------------------------+
 | ``SPICES_BOARD_DAILY_URL``          | Source URL for cardamom daily prices.       | MVP-Zero (Unit 3)          |
 +-------------------------------------+---------------------------------------------+----------------------------+
+| ``AGMARKNET_BASE_URL``              | Source URL for Agmarknet ginger prices.     | Unit 3 expansion (Sprint 2)|
++-------------------------------------+---------------------------------------------+----------------------------+
+| ``KATHMANDU_POST_RSS_URL``          | RSS feed for Nepali news signals.           | Unit 3 expansion (Sprint 2)|
++-------------------------------------+---------------------------------------------+----------------------------+
+| ``KALIMATI_API_URL``                | Kathmandu wholesale price wrapper API.      | Unit 3 expansion (Sprint 2)|
++-------------------------------------+---------------------------------------------+----------------------------+
 | ``HTTP_USER_AGENT``                 | Polite scraper UA header.                   | MVP-Zero                   |
 +-------------------------------------+---------------------------------------------+----------------------------+
 | ``HTTP_TIMEOUT_SECONDS``            | Per-request timeout for outbound HTTP.      | MVP-Zero                   |
@@ -90,6 +96,14 @@ class Config(BaseSettings):
             "Register at console.anthropic.com. Not needed for MVP-Zero."
         ),
     )
+    anthropic_model: str = Field(
+        default="claude-sonnet-4-6-latest",
+        description=(
+            "Model identifier passed to langchain-anthropic ChatAnthropic. "
+            "MUST be a valid Anthropic model slug. Never hardcode this outside "
+            "shared.config — read it from Config everywhere."
+        ),
+    )
     # TODO(config): Populate AGMARKNET_API_KEY when we reach Unit 3 expansion.
     #               See SETUP.md > 'Required at Unit 3'.
     agmarknet_api_key: SecretStr | None = Field(
@@ -105,6 +119,24 @@ class Config(BaseSettings):
     spices_board_daily_url: str = Field(
         default="https://www.indianspices.com/marketing/price/domestic/daily-price.html",
         description="Spices Board India daily domestic price page (HTML source).",
+    )
+    agmarknet_base_url: str = Field(
+        default="https://api.data.gov.in/resource/9ef84268-d588-465a-a308-a864a43d0070",
+        description=(
+            "data.gov.in Agmarknet (Variety-wise Daily Market Prices) resource URL. "
+            "Requires ``agmarknet_api_key`` at request time (see SETUP.md)."
+        ),
+    )
+    kathmandu_post_rss_url: str = Field(
+        default="https://kathmandupost.com/rss",
+        description="Kathmandu Post main RSS feed URL (used by ingestion.kathmandu_post).",
+    )
+    kalimati_api_url: str = Field(
+        default="https://kalimati.rate.pipeit.com.np/api/v1/wholesale",
+        description=(
+            "Kalimati wholesale rate API (adityathebe/kalimati-rate wrapper). "
+            "Best-effort source: unreachable / 404 responses are logged and treated as empty."
+        ),
     )
     http_user_agent: str = Field(
         default="himalayan-arb/0.1 (+contact:operator@himalayan-arb.local)",
@@ -126,6 +158,74 @@ class Config(BaseSettings):
         default=6,
         ge=1,
         description="Maximum outbound requests per hour to any single domain.",
+    )
+
+    # ------------------------------------------------------------------ alerting
+    # All alert-delivery config is optional; each channel no-ops with a warning
+    # log when its config is missing (see ``alerting/channels.py``).
+    alert_email_to: str | None = Field(
+        default=None,
+        description=(
+            "Destination email for EmailChannel (SES). Channel is a no-op if unset."
+        ),
+    )
+    alert_email_from: str | None = Field(
+        default=None,
+        description=(
+            "SES verified sender identity used by EmailChannel."
+            " Required alongside ``alert_email_to`` for email delivery."
+        ),
+    )
+    telegram_bot_token: SecretStr | None = Field(
+        default=None,
+        description="Telegram bot token for TelegramChannel; channel is a no-op if unset.",
+    )
+    telegram_chat_id: str | None = Field(
+        default=None,
+        description="Telegram chat id (numeric) for TelegramChannel; no-op if unset.",
+    )
+    slack_webhook_url: SecretStr | None = Field(
+        default=None,
+        description="Incoming Slack webhook URL for SlackWebhookChannel; no-op if unset.",
+    )
+    alerts_log_path: str = Field(
+        default="data/alerts.log",
+        description="Local log-file path for LogFileChannel (created on first write).",
+    )
+    alert_dedup_window_hours: int = Field(
+        default=24,
+        ge=1,
+        description="Suppression window (hours) per deduplication_key in alerts_sent.",
+    )
+
+    # ------------------------------------------------------------------ cost gate
+    llm_daily_cost_ceiling_usd: float = Field(
+        default=10.0,
+        ge=0.0,
+        description=(
+            "Daily LLM cost ceiling (USD). LLMCostSpikeRule fires when the sum "
+            "of today's llm_calls exceeds this threshold."
+        ),
+    )
+
+    # ------------------------------------------------------------------ staleness
+    stale_source_default_hours: int = Field(
+        default=24,
+        ge=1,
+        description=(
+            "Default staleness threshold for sources_registry.last_success_at "
+            "(cardamom/ginger). Amriso uses ``stale_source_amriso_hours``."
+        ),
+    )
+    stale_source_amriso_hours: int = Field(
+        default=168,
+        ge=1,
+        description="Staleness threshold for the amriso (broom_grass) source.",
+    )
+    unresolved_conflict_age_days: int = Field(
+        default=7,
+        ge=1,
+        description="Age (days) after which unresolved conflicts trigger a warning.",
     )
 
 

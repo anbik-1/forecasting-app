@@ -33,6 +33,9 @@ def _isolate_env(monkeypatch: pytest.MonkeyPatch) -> None:
         "ANTHROPIC_API_KEY",
         "AGMARKNET_API_KEY",
         "SPICES_BOARD_DAILY_URL",
+        "AGMARKNET_BASE_URL",
+        "KATHMANDU_POST_RSS_URL",
+        "KALIMATI_API_URL",
         "HTTP_USER_AGENT",
         "HTTP_TIMEOUT_SECONDS",
         "HTTP_MAX_RETRIES",
@@ -77,3 +80,64 @@ def test_config(
 def repo_root() -> Path:
     """Absolute path to the himalayan-arb repo root (parent of ``tests/``)."""
     return Path(__file__).resolve().parent.parent
+
+
+# ---------------------------------------------------------------------------
+# Shared DB session fixture used by U5 (reconciliation, event calendar,
+# backend routes).  Kept in conftest.py so tmp-db creation stays
+# consistent across test modules.
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def tmp_db_engine(tmp_path: Path):
+    """Return a fresh SQLite engine backed by a temp file, with FKs on.
+
+    The full ORM schema is created via ``Base.metadata.create_all`` so
+    tests do not need to run Alembic migrations to exercise queries.
+    """
+    from sqlalchemy import create_engine, event
+
+    from shared.models import Base
+
+    db_path = tmp_path / "u5_test.db"
+    engine = create_engine(
+        f"sqlite:///{db_path}",
+        connect_args={"check_same_thread": False},
+        future=True,
+    )
+
+    @event.listens_for(engine, "connect")
+    def _enable_sqlite_fks(dbapi_connection, _connection_record):
+        cur = dbapi_connection.cursor()
+        cur.execute("PRAGMA foreign_keys=ON")
+        cur.close()
+
+    Base.metadata.create_all(engine)
+    try:
+        yield engine
+    finally:
+        engine.dispose()
+
+
+@pytest.fixture
+def tmp_db_session(tmp_db_engine):
+    """Yield a session bound to a per-test tmp SQLite DB.
+
+    Used by every U5 test (reconciliation agent, event calendar query,
+    backend routes) so no test leaks state to another.
+    """
+    from sqlalchemy.orm import Session, sessionmaker
+
+    factory = sessionmaker(
+        bind=tmp_db_engine,
+        autoflush=False,
+        autocommit=False,
+        expire_on_commit=False,
+        future=True,
+    )
+    sess: Session = factory()
+    try:
+        yield sess
+    finally:
+        sess.close()

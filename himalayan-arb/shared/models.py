@@ -160,6 +160,78 @@ class MagnitudeBand(str, enum.Enum):
     SHARP = "sharp"
 
 
+class EventType(str, enum.Enum):
+    """Kind of event tracked in :class:`EventCalendar`.
+
+    ``harvest_start`` / ``harvest_end`` — production-side supply events.
+    ``festival_demand`` — Hindu / Nepali / regional festivals with a
+        documented demand spike.
+    ``wedding_season`` — regional wedding-season demand pull (biggest
+        cardamom effect).
+    ``quarantine_event`` — India-side plant-quarantine or customs
+        block (cross-border discretion).
+    ``dgft_notice`` — DGFT circular / notification affecting import
+        rules on HS 0908 / 0910 / 1401.
+    ``weather_anomaly`` — unseasonal rain, hail, drought during a
+        sensitive window (curing / harvest).
+    ``border_closure`` — physical checkpoint closure (Kakarvitta,
+        Panitanki, Nepalgunj).
+    ``other`` — catch-all for events that do not fit the above.
+    """
+
+    HARVEST_START = "harvest_start"
+    HARVEST_END = "harvest_end"
+    FESTIVAL_DEMAND = "festival_demand"
+    WEDDING_SEASON = "wedding_season"
+    QUARANTINE_EVENT = "quarantine_event"
+    DGFT_NOTICE = "dgft_notice"
+    WEATHER_ANOMALY = "weather_anomaly"
+    BORDER_CLOSURE = "border_closure"
+    OTHER = "other"
+
+
+class EventStatus(str, enum.Enum):
+    """Publication status of an :class:`EventCalendar` row.
+
+    Newly-drafted rows land as ``DRAFT`` and require explicit human
+    approval to promote to ``ACTIVE`` (per FR-EC-3 / FR-EC-4).  Rows
+    that pass their window are marked ``EXPIRED`` (soft-delete).
+    """
+
+    DRAFT = "draft"
+    ACTIVE = "active"
+    EXPIRED = "expired"
+
+
+class ConflictCategory(str, enum.Enum):
+    """Reason why two or more price facts are considered in conflict.
+
+    Populated by :class:`reconciliation.agent.ReconciliationAgent`.
+    Stored as a ``String(50)`` in the DB (not a portable enum) because
+    downstream tooling wants to be able to add new categories without
+    a migration, and because the reconciliation agent is the sole
+    writer.
+    """
+
+    FORMAL_VS_INFORMAL_TRADE = "formal_vs_informal_trade"
+    DIFFERENT_MEASUREMENT_BASIS = "different_measurement_basis"
+    DIFFERENT_MARKET_LOCATION = "different_market_location"
+    STALE_VS_FRESH = "stale_vs_fresh"
+    SOURCE_TIER_MISMATCH = "source_tier_mismatch"
+    UNKNOWN = "unknown"
+
+
+# Recurrence value literals for :class:`EventCalendar` (stored as
+# a portable ``String(20)`` — not an enum — because we want to let
+# operators propose new patterns without a schema migration).
+RECURRENCE_ONCE = "once"
+RECURRENCE_YEARLY = "yearly"
+RECURRENCE_YEARLY_LUNAR_HIJRI = "yearly_lunar_hijri"
+VALID_RECURRENCES: frozenset[str] = frozenset(
+    (RECURRENCE_ONCE, RECURRENCE_YEARLY, RECURRENCE_YEARLY_LUNAR_HIJRI)
+)
+
+
 # Portable SQLAlchemy Enum helper — VARCHAR + CHECK on both SQLite & Postgres.
 def _portable_enum(enum_cls: type[enum.Enum], name: str) -> SAEnum:
     """Return a SQLAlchemy ``Enum`` bound to a Python enum, stored as VARCHAR.
@@ -627,6 +699,91 @@ class Forecast(Base):
 
 
 # ---------------------------------------------------------------------------
+# articles — raw news / RSS entries pending LLM extraction (Unit 4 input)
+# ---------------------------------------------------------------------------
+
+
+class Article(_TimestampMixin, Base):
+    """A news article / RSS entry that mentions a tracked commodity.
+
+    Produced by :mod:`ingestion.kathmandu_post` (Kathmandu Post RSS scraper)
+    and any future Tier-2/3 news feeds.  Each row is a *claim candidate*: the
+    ingestion layer has established that the entry mentions a commodity of
+    interest, but no structured price/policy fact has been extracted yet.
+    That extraction is Unit 4's job (LLM Extraction Agent, Sprint 3).
+
+    Idempotency keys:
+      * ``source_url`` — the article's canonical URL (unique).
+      * ``text_hash`` — sha256 of the concatenated title+summary text; catches
+        the case where a site republishes the same story under a new URL.
+
+    ``extracted`` flips to True once Unit 4 processes the article; downstream
+    code SELECTs ``WHERE extracted = false`` to find the backlog.
+    """
+
+    __tablename__ = "articles"
+
+    id: Mapped[int] = mapped_column(_BigIntPK, primary_key=True, autoincrement=True)
+    source_url: Mapped[str] = mapped_column(
+        Text,
+        nullable=False,
+        unique=True,
+        doc="Canonical article URL. Unique — same URL never inserted twice.",
+    )
+    title: Mapped[str] = mapped_column(
+        Text,
+        nullable=False,
+        doc="Article title / RSS <title>.",
+    )
+    summary: Mapped[str | None] = mapped_column(
+        Text,
+        nullable=True,
+        doc="Article summary / RSS <description>. May be empty.",
+    )
+    published_date: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+        doc="Published timestamp reported by the feed (UTC, tz-aware). "
+        "May be NULL when the feed omits a date.",
+    )
+    fetched_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=_utcnow,
+        doc="When our scraper pulled this entry (UTC).",
+    )
+    matched_keywords: Mapped[list[str]] = mapped_column(
+        JSON,
+        nullable=False,
+        default=list,
+        doc="List of commodity keywords the ingestion filter matched.",
+    )
+    extracted: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=False,
+        doc="True once Unit 4 (LLM extraction) has processed this article.",
+    )
+    text_hash: Mapped[str] = mapped_column(
+        String(64),
+        nullable=False,
+        unique=True,
+        doc="sha256 hex of title+summary; secondary dedupe key.",
+    )
+
+    __table_args__ = (
+        UniqueConstraint("source_url", name="uq_articles_source_url"),
+        UniqueConstraint("text_hash", name="uq_articles_text_hash"),
+    )
+
+    def __repr__(self) -> str:  # pragma: no cover - trivial
+        return (
+            f"<Article id={self.id} url={self.source_url!r} "
+            f"extracted={self.extracted}>"
+        )
+
+
+# ---------------------------------------------------------------------------
 # grade_taxonomy — reference table describing every (commodity, grade) pair
 # ---------------------------------------------------------------------------
 
@@ -681,6 +838,247 @@ class GradeTaxonomy(_TimestampMixin, Base):
         )
 
 
+# ---------------------------------------------------------------------------
+# event_calendar — durable, human-editable calendar of price-relevant events
+# ---------------------------------------------------------------------------
+
+
+class EventCalendar(Base):
+    """A durable, editable event that biases forecasts for a window in time.
+
+    Two flavours of rows live here:
+
+    * **Recurring** rows (``recurrence='yearly'`` or ``'yearly_lunar_hijri'``)
+      describe the calendar of harvest windows, festivals, and demand
+      pulses that repeat annually.  ``active_start`` / ``active_end`` are
+      compared MM-DD-wise for ``'yearly'`` recurrence; ``'yearly_lunar_hijri'``
+      rows are pre-seeded per Gregorian year (Ramadan shifts ~11 days/yr,
+      so we materialise the window rather than converting at query time).
+    * **One-off** rows (``recurrence='once'``) capture historical shocks
+      (India border blocks, DGFT circulars, price collapses) whose
+      literal date window matters for backtests.
+
+    Draft rows (``status=DRAFT``) require explicit approval to promote
+    to ``ACTIVE`` — see :func:`backend.routes.events.approve_event`.
+    """
+
+    __tablename__ = "event_calendar"
+
+    id: Mapped[int] = mapped_column(_BigIntPK, primary_key=True, autoincrement=True)
+
+    event_type: Mapped[EventType] = mapped_column(
+        _portable_enum(EventType, "event_type_enum"),
+        nullable=False,
+        index=True,
+        doc="Kind of event (harvest / festival / policy / weather / border / other).",
+    )
+    commodity_scope: Mapped[list[str]] = mapped_column(
+        JSON,
+        nullable=False,
+        default=list,
+        doc="List of Commodity.value strings this event applies to; "
+        "empty list = all commodities.",
+    )
+    region_scope: Mapped[str | None] = mapped_column(
+        String(200),
+        nullable=True,
+        doc="Free-text region descriptor (e.g. 'Eastern Nepal', "
+        "'Panitanki-Kakarvitta corridor'). NULL = no regional scope.",
+    )
+    name: Mapped[str] = mapped_column(
+        String(200),
+        nullable=False,
+        doc="Short human-readable label surfaced in the dashboard.",
+    )
+    description: Mapped[str] = mapped_column(
+        Text,
+        nullable=False,
+        doc="Full description of the event and its expected market effect.",
+    )
+    active_start: Mapped[date] = mapped_column(
+        Date,
+        nullable=False,
+        index=True,
+        doc="Start of the event window (inclusive).",
+    )
+    active_end: Mapped[date] = mapped_column(
+        Date,
+        nullable=False,
+        doc="End of the event window (inclusive).",
+    )
+    recurrence: Mapped[str] = mapped_column(
+        String(20),
+        nullable=False,
+        default="once",
+        doc="One of 'once' | 'yearly' | 'yearly_lunar_hijri'.",
+    )
+    status: Mapped[EventStatus] = mapped_column(
+        _portable_enum(EventStatus, "event_status_enum"),
+        nullable=False,
+        default=EventStatus.DRAFT,
+        index=True,
+        doc="Publication status; DRAFT rows require explicit approval.",
+    )
+    source_reference: Mapped[str | None] = mapped_column(
+        String(500),
+        nullable=True,
+        doc="Optional citation (URL or research-doc anchor) for provenance.",
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=_utcnow,
+        doc="Row creation timestamp (UTC, tz-aware).",
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=_utcnow,
+        onupdate=_utcnow,
+        doc="Last-modified timestamp (UTC, tz-aware).",
+    )
+    created_by: Mapped[str] = mapped_column(
+        String(50),
+        nullable=False,
+        default="system",
+        doc="Who created this row ('system' for seed / agent-drafted, else operator id).",
+    )
+
+    __table_args__ = (
+        CheckConstraint(
+            "recurrence IN ('once','yearly','yearly_lunar_hijri')",
+            name="recurrence_valid",
+        ),
+        CheckConstraint(
+            "active_end >= active_start",
+            name="active_window_ordered",
+        ),
+        Index(
+            "ix_event_calendar_status_active_start",
+            "status",
+            "active_start",
+        ),
+    )
+
+    def __repr__(self) -> str:  # pragma: no cover - trivial
+        return (
+            f"<EventCalendar id={self.id} type={self.event_type} "
+            f"name={self.name!r} status={self.status} "
+            f"[{self.active_start}..{self.active_end}] rec={self.recurrence!r}>"
+        )
+
+
+# ---------------------------------------------------------------------------
+# conflicts — reconciliation-agent output ledger
+# ---------------------------------------------------------------------------
+
+
+class Conflict(Base):
+    """A materially-divergent set of price facts flagged for reconciliation.
+
+    Emitted by :class:`reconciliation.agent.ReconciliationAgent` when
+    two or more facts for the same (commodity, grade) in the lookback
+    window disagree by more than the commodity-specific tolerance
+    (10 % cardamom, 15 % ginger, 20 % broom grass).
+
+    The row references the underlying facts by id (JSON list) and
+    **never** modifies them.  A human operator resolves the conflict
+    by calling ``POST /conflicts/{id}/resolve``.
+    """
+
+    __tablename__ = "conflicts"
+
+    id: Mapped[int] = mapped_column(_BigIntPK, primary_key=True, autoincrement=True)
+
+    fact_ids: Mapped[list[int]] = mapped_column(
+        JSON,
+        nullable=False,
+        doc="Ordered list of ``price_facts.id`` involved in the conflict.",
+    )
+    commodity: Mapped[Commodity] = mapped_column(
+        _portable_enum(Commodity, "commodity_enum"),
+        nullable=False,
+        index=True,
+        doc="Commodity common to every fact in ``fact_ids``.",
+    )
+    grade: Mapped[Grade] = mapped_column(
+        _portable_enum(Grade, "grade_enum"),
+        nullable=False,
+        index=True,
+        doc="Grade common to every fact in ``fact_ids``.",
+    )
+    timeframe_start: Mapped[date] = mapped_column(
+        Date,
+        nullable=False,
+        doc="Earliest ``event_date`` among the involved facts.",
+    )
+    timeframe_end: Mapped[date] = mapped_column(
+        Date,
+        nullable=False,
+        doc="Latest ``event_date`` among the involved facts.",
+    )
+    description: Mapped[str] = mapped_column(
+        Text,
+        nullable=False,
+        doc="Short human-readable description of the divergence.",
+    )
+    reasoning: Mapped[str] = mapped_column(
+        Text,
+        nullable=False,
+        doc="Full narrative explaining why the agent chose ``categorized_as``.",
+    )
+    categorized_as: Mapped[str] = mapped_column(
+        String(50),
+        nullable=False,
+        default=ConflictCategory.UNKNOWN.value,
+        index=True,
+        doc="One of :class:`ConflictCategory` values.",
+    )
+    resolved: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=False,
+        index=True,
+        doc="True once a human operator has adjudicated this conflict.",
+    )
+    resolved_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+        doc="Timestamp of the resolution action; NULL until resolved.",
+    )
+    resolved_by: Mapped[str | None] = mapped_column(
+        String(50),
+        nullable=True,
+        doc="Operator identifier who resolved this conflict; NULL until resolved.",
+    )
+    resolution_note: Mapped[str | None] = mapped_column(
+        Text,
+        nullable=True,
+        doc="Free-form operator note describing the resolution.",
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=_utcnow,
+        index=True,
+        doc="Row creation timestamp (UTC, tz-aware).",
+    )
+
+    __table_args__ = (
+        CheckConstraint(
+            "timeframe_end >= timeframe_start",
+            name="timeframe_ordered",
+        ),
+    )
+
+    def __repr__(self) -> str:  # pragma: no cover - trivial
+        return (
+            f"<Conflict id={self.id} {self.commodity}/{self.grade} "
+            f"cat={self.categorized_as!r} resolved={self.resolved} "
+            f"facts={self.fact_ids}>"
+        )
+
+
 __all__ = [
     # Enums
     "Commodity",
@@ -689,6 +1087,14 @@ __all__ = [
     "Confidence",
     "Direction",
     "MagnitudeBand",
+    "EventType",
+    "EventStatus",
+    "ConflictCategory",
+    # Recurrence literals
+    "RECURRENCE_ONCE",
+    "RECURRENCE_YEARLY",
+    "RECURRENCE_YEARLY_LUNAR_HIJRI",
+    "VALID_RECURRENCES",
     # ORM
     "Base",
     "PriceFact",
@@ -696,4 +1102,400 @@ __all__ = [
     "IngestionRun",
     "Forecast",
     "GradeTaxonomy",
+    "Article",
+    "EventCalendar",
+    "Conflict",
+    "LLMCall",
+    "BacktestRun",
+    "EventPrediction",
+    "AlertSent",
 ]
+
+
+# ---------------------------------------------------------------------------
+# U9 additions: backtest_runs, event_predictions, alerts_sent.
+#
+# LLMCall + Conflict + EventCalendar are declared above (owned by
+# reconciliation / LLM-cost workers).  We only add here what is genuinely new.
+# ---------------------------------------------------------------------------
+
+
+class LLMCall(Base):
+    """Audit row for a single LLM completion attempt (real or mock).
+
+    Every call routed through :class:`shared.llm_client.LLMClient` — the
+    real Anthropic client AND :class:`MockAnthropicClient` used in tests —
+    persists a row here so operators can reconstruct which prompts drove
+    which downstream artefacts.  Rows are append-only.
+
+    ``prompt_hash`` is a truncated SHA-256 hex of ``system + '\\n\\n' + user``.
+    Storing the hash (not the raw prompt) keeps this table small and avoids
+    accidentally logging any secret material embedded in prompts.
+    """
+
+    __tablename__ = "llm_calls"
+
+    id: Mapped[int] = mapped_column(_BigIntPK, primary_key=True, autoincrement=True)
+    called_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=_utcnow,
+        index=True,
+        doc="When the call was issued (UTC, tz-aware). Canonical timestamp.",
+    )
+    model: Mapped[str] = mapped_column(
+        String(100),
+        nullable=False,
+        doc="Model slug, e.g. 'claude-sonnet-4-6-latest' or 'mock-claude-sonnet-4-6'.",
+    )
+    prompt_hash: Mapped[str] = mapped_column(
+        String(64),
+        nullable=False,
+        index=True,
+        doc="SHA-256 hex digest of the composed prompt (system + '\\n\\n' + user).",
+    )
+    prompt_tokens: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0,
+        doc="Prompt token count reported by the provider; 0 for mocks.",
+    )
+    completion_tokens: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0,
+        doc="Completion token count reported by the provider; 0 for mocks.",
+    )
+    cost_usd: Mapped[float] = mapped_column(
+        Numeric(12, 6),
+        nullable=False,
+        default=0,
+        doc="Estimated USD cost of the call; 0 for mocks.",
+    )
+    latency_ms: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=0,
+        doc="Wall-clock latency of the call in milliseconds.",
+    )
+    success: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=True,
+        doc="True iff the call returned a schema-valid response.",
+    )
+    error_message: Mapped[str | None] = mapped_column(
+        Text,
+        nullable=True,
+        doc="Truncated error text on failure; NULL on success.",
+    )
+    purpose: Mapped[str | None] = mapped_column(
+        String(100),
+        nullable=True,
+        doc="Freeform tag (e.g. 'extraction', 'reconciliation', 'layer_b').",
+    )
+    correlation_id: Mapped[str | None] = mapped_column(
+        String(36),
+        nullable=True,
+        index=True,
+        doc="Correlation UUID linking this call to a run / request.",
+    )
+
+    __table_args__ = (
+        CheckConstraint("prompt_tokens >= 0", name="prompt_tokens_non_negative"),
+        CheckConstraint(
+            "completion_tokens >= 0",
+            name="completion_tokens_non_negative",
+        ),
+        CheckConstraint("cost_usd >= 0", name="cost_usd_non_negative"),
+        CheckConstraint("latency_ms >= 0", name="latency_ms_non_negative"),
+    )
+
+    def __repr__(self) -> str:  # pragma: no cover
+        return (
+            f"<LLMCall id={self.id} model={self.model} "
+            f"tokens={self.prompt_tokens}+{self.completion_tokens} "
+            f"cost=${self.cost_usd} success={self.success}>"
+        )
+
+
+class BacktestRun(Base):
+    """One backtest execution summary.
+
+    Populated by the backtesting agent; surfaced on the "Backtest Report"
+    dashboard tab.
+    """
+
+    __tablename__ = "backtest_runs"
+
+    id: Mapped[int] = mapped_column(_BigIntPK, primary_key=True, autoincrement=True)
+    started_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=_utcnow,
+        index=True,
+    )
+    finished_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+    status: Mapped[str] = mapped_column(
+        String(20),
+        nullable=False,
+        default="running",
+        doc="running | success | failure.",
+    )
+    hit_rate: Mapped[float | None] = mapped_column(Numeric(6, 4), nullable=True)
+    false_positive_rate: Mapped[float | None] = mapped_column(
+        Numeric(6, 4),
+        nullable=True,
+    )
+    avg_latency_ms: Mapped[float | None] = mapped_column(Numeric(10, 2), nullable=True)
+    predictions_total: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    # ----- U7 additions (backtest harness) -------------------------------- #
+    # Additional per-run fields the U7 backtest harness populates.  All are
+    # nullable / defaulted for backward compatibility with the pre-U7 rows.
+    scenario_id: Mapped[str | None] = mapped_column(
+        String(50),
+        nullable=True,
+        index=True,
+        doc="Scenario identifier (e.g. 'historical_shocks_v1'). U7+.",
+    )
+    model_version: Mapped[str | None] = mapped_column(
+        String(50),
+        nullable=True,
+        doc="Forecast model version tag executed for the run. U7+.",
+    )
+    layer_b_enabled: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=False,
+        doc="True if LLM Layer B was enabled during the run. U7+.",
+    )
+    total_events: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=0,
+        doc="Number of events replayed. Mirrors predictions_total. U7+.",
+    )
+    hits: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=0,
+        doc="Count of events where predicted direction matched actual. U7+.",
+    )
+    false_positives: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=0,
+        doc="Count of predicted-move events where actual was stable. U7+.",
+    )
+    avg_latency_days: Mapped[float | None] = mapped_column(
+        Numeric(5, 2),
+        nullable=True,
+        doc="Mean days-to-signal across hit events. U7+.",
+    )
+    report_json: Mapped[dict[str, Any] | None] = mapped_column(
+        JSON,
+        nullable=True,
+        default=dict,
+        doc="Serialised BacktestRunSummary Pydantic dump. U7+.",
+    )
+    correlation_id: Mapped[str | None] = mapped_column(
+        String(36),
+        nullable=True,
+        doc="UUID linking this run to logs / downstream artifacts. U7+.",
+    )
+
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('running','success','failure')",
+            name="backtest_runs_status_valid",
+        ),
+        CheckConstraint(
+            "hit_rate IS NULL OR (hit_rate >= 0.0 AND hit_rate <= 1.0)",
+            name="backtest_runs_hit_rate_range",
+        ),
+        CheckConstraint(
+            "total_events >= 0",
+            name="backtest_runs_total_events_non_negative",
+        ),
+        CheckConstraint(
+            "hits >= 0 AND hits <= total_events",
+            name="backtest_runs_hits_bounded",
+        ),
+    )
+
+
+class EventPrediction(Base):
+    """One prediction row inside a backtest run (per-event predictions)."""
+
+    __tablename__ = "event_predictions"
+
+    id: Mapped[int] = mapped_column(_BigIntPK, primary_key=True, autoincrement=True)
+    backtest_run_id: Mapped[int] = mapped_column(
+        _BigIntPK,
+        ForeignKey("backtest_runs.id", name="fk_event_predictions_run_id"),
+        nullable=False,
+        index=True,
+    )
+    event_id: Mapped[int | None] = mapped_column(
+        _BigIntPK,
+        ForeignKey("event_calendar.id", name="fk_event_predictions_event_id"),
+        nullable=True,
+    )
+    commodity: Mapped[Commodity] = mapped_column(
+        _portable_enum(Commodity, "commodity_enum"),
+        nullable=False,
+    )
+    predicted_direction: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    actual_direction: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    hit: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    latency_ms: Mapped[float | None] = mapped_column(Numeric(10, 2), nullable=True)
+
+
+class AlertSent(Base):
+    """Dedup ledger for alerts emitted by :func:`alerting.service.run_alert_cycle`.
+
+    Every emitted :class:`alerting.schemas.Alert` writes one row.  Rules
+    dedupe by ``(deduplication_key, sent_at within N hours)`` — see
+    ``Config.alert_dedup_window_hours``.
+    """
+
+    __tablename__ = "alerts_sent"
+
+    id: Mapped[int] = mapped_column(_BigIntPK, primary_key=True, autoincrement=True)
+    alert_id: Mapped[str] = mapped_column(
+        String(64),
+        nullable=False,
+        unique=True,
+        doc="Unique alert id (UUID) generated by the emitting rule.",
+    )
+    rule_name: Mapped[str] = mapped_column(String(100), nullable=False, index=True)
+    severity: Mapped[str] = mapped_column(String(20), nullable=False)
+    deduplication_key: Mapped[str] = mapped_column(
+        String(255),
+        nullable=False,
+        index=True,
+    )
+    sent_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=_utcnow,
+        index=True,
+    )
+    channels_delivered: Mapped[list[str]] = mapped_column(
+        JSON,
+        nullable=False,
+        default=list,
+        doc="List of channel class names that accepted the alert.",
+    )
+    context: Mapped[dict[str, Any]] = mapped_column(
+        JSON,
+        nullable=False,
+        default=dict,
+        doc="Rule-specific context blob (serialisable).",
+    )
+    title: Mapped[str] = mapped_column(
+        String(500),
+        nullable=False,
+        default="",
+        doc="Denormalised copy of Alert.title for quick dashboard rendering.",
+    )
+    body: Mapped[str] = mapped_column(
+        Text,
+        nullable=False,
+        default="",
+        doc="Denormalised copy of Alert.body for quick dashboard rendering.",
+    )
+
+    __table_args__ = (
+        CheckConstraint(
+            "severity IN ('info','warning','error','critical')",
+            name="alerts_sent_severity_valid",
+        ),
+    )
+
+    def __repr__(self) -> str:  # pragma: no cover
+        return (
+            f"<AlertSent id={self.id} rule={self.rule_name} "
+            f"severity={self.severity} dedup={self.deduplication_key!r}>"
+        )
+
+
+# ---------------------------------------------------------------------------
+# backtest_results — U7 per-event detail table
+#
+# This is DISTINCT from ``event_predictions`` above.  ``event_predictions``
+# ties predictions to entries in ``event_calendar`` (Sprint 3+ signal cal).
+# ``backtest_results`` ties predictions to hand-compiled shock events
+# defined in :mod:`backtest.scenarios` and carries the extra fields the
+# U7 harness needs (predicted_magnitude, confidence, staleness).
+# ---------------------------------------------------------------------------
+
+
+class BacktestResultRow(Base):
+    """Per-event scored outcome inside a :class:`BacktestRun`.
+
+    Named ``BacktestResultRow`` (not ``BacktestResult``) to avoid shadowing
+    the Pydantic sibling :class:`backtest.schemas.BacktestResult`.  The
+    Pydantic type is the on-the-wire contract; this ORM class is only used
+    at persist time.
+    """
+
+    __tablename__ = "backtest_results"
+
+    id: Mapped[int] = mapped_column(_BigIntPK, primary_key=True, autoincrement=True)
+    run_id: Mapped[int] = mapped_column(
+        _BigIntPK,
+        ForeignKey("backtest_runs.id", name="fk_backtest_results_run_id"),
+        nullable=False,
+        index=True,
+        doc="FK back to the parent backtest_runs row.",
+    )
+    event_id: Mapped[str] = mapped_column(
+        String(50),
+        nullable=False,
+        doc="Stable event id (e.g. 'E1'); references backtest/scenarios.py.",
+    )
+    predicted_direction: Mapped[str] = mapped_column(
+        String(24),
+        nullable=False,
+        doc="Direction emitted (up|down|stable|insufficient_signal).",
+    )
+    predicted_magnitude: Mapped[str | None] = mapped_column(
+        String(16),
+        nullable=True,
+        doc="Magnitude band emitted; NULL if none.",
+    )
+    actual_direction: Mapped[str] = mapped_column(
+        String(24),
+        nullable=False,
+        doc="Actual realised direction for the event.",
+    )
+    hit: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        doc="True iff predicted_direction == actual_direction.",
+    )
+    confidence: Mapped[str] = mapped_column(
+        String(16),
+        nullable=False,
+        doc="Confidence bucket emitted (low|medium|high).",
+    )
+    staleness: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=False,
+        doc="True if the forecast tripped the staleness flag.",
+    )
+    latency_days: Mapped[float | None] = mapped_column(
+        Numeric(6, 2),
+        nullable=True,
+        doc="Days between the frozen-clock forecast call and event_date.",
+    )
+
+    def __repr__(self) -> str:  # pragma: no cover - trivial
+        return (
+            f"<BacktestResultRow id={self.id} run_id={self.run_id} "
+            f"event={self.event_id!r} predicted={self.predicted_direction!r} "
+            f"hit={self.hit}>"
+        )

@@ -6,8 +6,9 @@
 
 PYTHON  ?= python
 PIP     ?= pip
+SOURCE  ?= spices_board
 
-.PHONY: help bootstrap init-db ingest ingest-fixture seed-synthetic forecast dashboard test lint format demo demo-offline clean
+.PHONY: help bootstrap init-db ingest ingest-live ingest-fixture ingest-dry seed-synthetic forecast dashboard scheduler test lint format demo demo-offline clean
 
 help:  ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) \
@@ -22,8 +23,17 @@ init-db:  ## Create tables and seed reference data (P2/P5)
 ingest:  ## Run the Spices Board ingestion job (LIVE fetch)
 	$(PYTHON) -m scripts.run_ingestion
 
+ingest-live:  ## Run a live ingestion for SOURCE=<name> (default: spices_board)
+	$(PYTHON) -m scripts.run_ingestion --source $(SOURCE)
+
+ingest-dry:  ## Fetch + parse SOURCE=<name> without persisting (dry-run)
+	$(PYTHON) -m scripts.run_ingestion --source $(SOURCE) --dry-run
+
 ingest-fixture:  ## Run ingestion from the local fixture HTML (offline demo)
 	$(PYTHON) -m scripts.run_ingestion_from_fixture
+
+scheduler:  ## Run the local-dev polling scheduler (LOCAL ONLY — AWS uses EventBridge)
+	$(PYTHON) -m worker.scheduler
 
 seed-synthetic:  ## Seed 60 days of DEMO-ONLY synthetic history (seed=42)
 	$(PYTHON) -m scripts.seed_synthetic_history

@@ -24,23 +24,69 @@ Just run `make bootstrap && make demo`.
 **Provider:** [data.gov.in](https://data.gov.in/)
 **Env var:** `AGMARKNET_API_KEY`
 **Cost:** free
+**Ingestion module:** `ingestion/agmarknet.py`
+**Resource:** [Variety-wise Daily Market Prices Data of Commodity](https://api.data.gov.in/resource/9ef84268-d588-465a-a308-a864a43d0070)
 
-Registration steps:
+The Agmarknet fetcher (`ingestion.agmarknet.fetch_agmarknet`) refuses to run
+without this key. Instead of returning empty data silently, it raises
+`IngestionError` with a pointer back to this section — the intent is that
+the operator either registers the key or explicitly disables the source in
+`sources_registry.enabled = false`.
 
-1. Go to <https://data.gov.in/> and create an account.
-2. From your profile, generate an API key (a long alphanumeric token).
-3. Search the resource catalogue for **"Variety-wise Daily Market Prices Data
-   of Commodity"** (the Agmarknet wholesale daily-price dataset — this is the
-   feed we'll use to expand into ginger and cross-check cardamom).
-4. Subscribe / whitelist the dataset for your key if the portal prompts.
-5. Add to `.env`:
+### Registration steps
 
-   ```env
-   AGMARKNET_API_KEY=your-key-here
+1. Go to <https://data.gov.in/> and click **Sign up** in the top-right.
+   The portal accepts a plain email/password combo — no phone or KYC.
+
+2. Verify your email (a confirmation link arrives within a minute or two).
+
+3. Log in and open your profile menu → **My Account → API Key**.
+   Click **Generate**.  You'll get a long alphanumeric token that looks like:
+
+   ```
+   579b464db66ec23bdd0000012ab1a3e7c1e4462a55f5b8bfa2a63xxx
    ```
 
-The ingestion code will remain a no-op for Agmarknet in MVP-Zero — this key
-is only exercised once Unit 3 expansion lands.
+   Copy it.
+
+4. Search the resource catalogue for **"Variety-wise Daily Market Prices
+   Data of Commodity"** — the Agmarknet wholesale daily-price dataset — and
+   confirm the resource id matches the one baked into
+   `Config.agmarknet_base_url`:
+
+   ```
+   9ef84268-d588-465a-a308-a864a43d0070
+   ```
+
+   Some datasets require you to click **Subscribe** on the resource page
+   before your key is whitelisted; Agmarknet is currently open, but if you
+   see 401/403 responses that's the first thing to check.
+
+5. Add the key to your local `.env`:
+
+   ```env
+   AGMARKNET_API_KEY=579b464db66ec23bdd0000012ab1a3e7c1e4462a55f5b8bfa2a63xxx
+   ```
+
+   The key is loaded as a Pydantic `SecretStr` — it never appears in logs
+   or config-dump output.
+
+6. Verify locally with a dry-run (no DB writes):
+
+   ```bash
+   make ingest-dry SOURCE=agmarknet
+   ```
+
+   Expected output ends with `parsed_facts=N correlation_id=...`.  If you
+   see `AGMARKNET_API_KEY not set` the `.env` isn't being picked up —
+   confirm you're in the repo root and `pydantic-settings` can see it.
+
+### Rate limits
+
+data.gov.in publishes no hard rate limit, but the polite ceiling is
+**~1000 requests/day**.  Our scheduler polls Agmarknet every 24h by default
+(configured via the `sources_registry.poll_frequency_hours` seed), which is
+well under any conceivable limit.
 
 ---
 

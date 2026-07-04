@@ -12,7 +12,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from ingestion.schemas import ScrapedPriceFact
+from ingestion.schemas import ArticleClaim, ScrapedPriceFact
 from shared.exceptions import IngestionError
 from shared.logging import get_logger
 
@@ -137,4 +137,108 @@ def store_facts(
     return (inserted, skipped)
 
 
-__all__ = ["store_facts"]
+__all__ = ["store_facts", "store_articles"]
+
+
+def store_articles(
+    session: Any,
+    claims: list[ArticleClaim],
+) -> tuple[int, int]:
+    """Persist :class:`ArticleClaim` records into the ``articles`` table.
+
+    Idempotent on two keys — ``source_url`` and ``text_hash`` — either of
+    which is sufficient to skip an insert.  Duplicates within the input
+    batch are also collapsed.
+
+    Parameters
+    ----------
+    session:
+        Active SQLAlchemy 2.x session. Caller owns commit/rollback.
+    claims:
+        List of DTOs produced by a feed scraper (e.g.
+        :func:`ingestion.kathmandu_post.fetch_and_filter`).
+
+    Returns
+    -------
+    tuple[int, int]
+        ``(inserted_count, skipped_count)``.
+
+    Raises
+    ------
+    IngestionError
+        If ``shared.models.Article`` is not importable.
+    """
+    if not claims:
+        _log.info("store_articles.empty_input")
+        return (0, 0)
+
+    try:
+        from shared.models import Article  # type: ignore[import-not-found]
+    except ImportError as exc:
+        raise IngestionError(
+            "shared.models.Article unavailable — did you run the 0002 migration?",
+            context={"import_error": repr(exc)},
+        ) from exc
+
+    from sqlalchemy import select
+
+    inserted = 0
+    skipped = 0
+    seen_urls: set[str] = set()
+    seen_hashes: set[str] = set()
+
+    for claim in claims:
+        if claim.source_url in seen_urls or claim.raw_text_hash in seen_hashes:
+            skipped += 1
+            _log.debug("store_articles.duplicate_in_batch", url=claim.source_url)
+            continue
+        seen_urls.add(claim.source_url)
+        seen_hashes.add(claim.raw_text_hash)
+
+        # DB-level dedupe on either unique key.
+        exists = session.execute(
+            select(Article.id).where(
+                (Article.source_url == claim.source_url)
+                | (Article.text_hash == claim.raw_text_hash)
+            ).limit(1)
+        ).scalar_one_or_none()
+        if exists is not None:
+            skipped += 1
+            _log.debug("store_articles.exists_in_db", url=claim.source_url)
+            continue
+
+        row = Article(
+            source_url=claim.source_url,
+            title=claim.title,
+            summary=claim.summary,
+            published_date=claim.published_date,
+            fetched_at=claim.fetched_at,
+            matched_keywords=list(claim.matched_keywords),
+            extracted=False,
+            text_hash=claim.raw_text_hash,
+        )
+        session.add(row)
+        inserted += 1
+
+    session.flush()
+
+    _log.info(
+        "store_articles.complete",
+        inserted=inserted,
+        skipped=skipped,
+        input_size=len(claims),
+    )
+    _stdlog.info(
+        "store_articles inserted=%d skipped=%d input=%d",
+        inserted,
+        skipped,
+        len(claims),
+    )
+    return (inserted, skipped)
+
+
+# ---------------------------------------------------------------------------
+# NB: ArticleClaim is imported at the top of this module alongside
+# ScrapedPriceFact.  Both DTOs live in ingestion.schemas; the persistence
+# layer imports both eagerly.
+# ---------------------------------------------------------------------------

@@ -68,6 +68,27 @@ class LayerCOutput(BaseModel):
     seasonal_lag_days: int = 7
 
 
+class LayerBOutput(BaseModel):
+    """Output of the U6 Layer B LLM Reasoning agent.
+
+    Layer B consumes recent facts, the event calendar, and the Layer A
+    rule-implied stance, then emits a narrative directional reasoning.  Its
+    role in the engine is to CONFIRM (agreement → confidence bumped) or
+    CHALLENGE (disagreement → confidence downgraded) Layer A — it does not
+    override the rules-based direction.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    direction: Direction = "stable"
+    magnitude_band: MagnitudeBand | None = None
+    confidence: Confidence = "medium"
+    reasoning: str = ""
+    rules_referenced: list[str] = Field(default_factory=list)
+    event_calendar_influence: str = ""
+    model_version: str = "layer-b-v0.1"
+
+
 class ForecastResult(BaseModel):
     """Public, frozen output of :func:`forecast.engine.forecast_price`.
 
@@ -88,6 +109,7 @@ class ForecastResult(BaseModel):
     evidence_fact_ids: list[int] = Field(default_factory=list)
     layer_a_output: dict
     layer_c_output: dict
+    layer_b_output: dict | None = None
     layers_agree: bool
     staleness_flag: bool
     model_version: str
@@ -100,6 +122,7 @@ __all__ = [
     "ForecastResult",
     "Horizon",
     "LayerAOutput",
+    "LayerBOutput",
     "LayerCOutput",
     "MagnitudeBand",
     "RuleSignal",

@@ -110,3 +110,67 @@ himalayan-arb/
    dependency, cross-referenced against `SETUP.md`.
 3. **Fully tested.** Every component has unit tests plus an end-to-end
    integration test that actually runs (`make test`).
+
+
+---
+
+## Backtest CI Discipline
+
+The `backtest/` package (U7) replays hand-compiled historical shock events
+against the current forecast engine under strict point-in-time discipline
+and scores the results. It is the **validation gate before real capital**
+is deployed against forecast outputs.
+
+**Every PR that modifies any of:**
+
+- `forecast/**`
+- `extraction/prompts.py` (any file that shapes what the LLM sees)
+- `backtest/scenarios.py`
+
+**MUST run**:
+
+```bash
+python -m scripts.run_backtest --scenario historical_shocks_v1 \
+    --layer-b disabled --output backtest_report.md
+```
+
+**...and attach the resulting `backtest_report.md` to the PR.**
+
+### Why this matters
+
+A single-character change in a prompt template, a subtly wrong band on
+`MOMENTUM_7D_BAND_PCT`, or a tweak to the `RULE_SPARSE_DATA` cutoff can
+silently regress the model's ability to catch historical shocks. Unit
+tests won't catch it — they only verify the plumbing. Only the backtest
+harness, replaying policy events like the January-2016 India-side ginger
+border block or the FY 2025/26 cardamom Ramadan surge, will reveal that
+the change made the model *worse* at the job it exists to do.
+
+**Aggregate hit-rate change of more than −5 pp vs the previous
+`backtest_report.md` on `main` should block the merge.** Manual triage
+after that: the change is either (a) still worth it because it fixes a
+different-mode failure, or (b) a regression that should be reverted or
+tuned.
+
+### Baseline
+
+The current rules-only baseline (Layer A + Layer C, no LLM) hits
+approximately **44%** on `historical_shocks_v1` (9 events). This is the
+line Layer B (LLM reasoning) has to beat once wired up. The gap
+represents the events that price momentum alone cannot detect — usually
+policy-driven shocks where the leading indicator is a DGFT notice or a
+border-quarantine headline, not a moving average crossing.
+
+### Point-in-time discipline
+
+`BacktestHarness` HARD-asserts (not soft-checks) that no fact whose
+`fetch_date >= event_date` reaches the forecast callable. Combined with
+`freezegun` locking `datetime.now()` to `event_date - lead_time_days`
+inside the forecast call, this eliminates the two classic backtest bugs
+(look-ahead leakage in fact inputs, and staleness-rule cheating via the
+system clock).
+
+Broom-grass (Amriso) events are intentionally NOT seeded — 
+`aidlc-docs/inception/research/01-market-analysis.md` §3.5 documents
+no verified single-shock events for broom grass over the past 10 years.
+Adding synthetic shocks there would be hallucination, not evidence.

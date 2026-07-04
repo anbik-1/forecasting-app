@@ -1,0 +1,87 @@
+{
+  "index_name": "9ef84268-d588-465a-a308-a864a43d0070",
+  "title": "Variety-wise Daily Market Prices Data of Commodity",
+  "desc": "Wholesale prices reported by Agmarknet, Government of India.",
+  "created": 1700000000000,
+  "updated": 1731000000000,
+  "created_date": "2024-11-08T00:00:00Z",
+  "updated_date": "2026-07-04T00:00:00Z",
+  "active": "1",
+  "count": 6,
+  "limit": "100",
+  "total": 6,
+  "records": [
+    {
+      "state": "Bihar",
+      "district": "Purnia",
+      "market": "Purnea",
+      "commodity": "Ginger(Green)",
+      "variety": "Green Ginger",
+      "grade": "FAQ",
+      "arrival_date": "03/07/2026",
+      "min_price": "5500",
+      "max_price": "6500",
+      "modal_price": "6000"
+    },
+    {
+      "state": "West Bengal",
+      "district": "Jalpaiguri",
+      "market": "Siliguri",
+      "commodity": "Ginger(Green)",
+      "variety": "Green Ginger",
+      "grade": "FAQ",
+      "arrival_date": "03/07/2026",
+      "min_price": "5800",
+      "max_price": "6800",
+      "modal_price": "6300"
+    },
+    {
+      "state": "Assam",
+      "district": "Kamrup",
+      "market": "Guwahati",
+      "commodity": "Ginger(Green)",
+      "variety": "Green Ginger",
+      "grade": "FAQ",
+      "arrival_date": "03/07/2026",
+      "min_price": "5200",
+      "max_price": "6200",
+      "modal_price": "5700"
+    },
+    {
+      "state": "Karnataka",
+      "district": "Hassan",
+      "market": "Hassan",
+      "commodity": "Ginger(Green)",
+      "variety": "Green Ginger",
+      "grade": "FAQ",
+      "arrival_date": "03/07/2026",
+      "min_price": "4500",
+      "max_price": "5500",
+      "modal_price": "5000"
+    },
+    {
+      "state": "Bihar",
+      "district": "Muzaffarpur",
+      "market": "Muzaffarpur",
+      "commodity": "Turmeric",
+      "variety": "Salem",
+      "grade": "FAQ",
+      "arrival_date": "03/07/2026",
+      "min_price": "9000",
+      "max_price": "10000",
+      "modal_price": "9500"
+    },
+    {
+      "state": "West Bengal",
+      "district": "Darjeeling",
+      "market": "Kalimpong",
+      "commodity": "Ginger(Green)",
+      "variety": "Green Ginger",
+      "grade": "FAQ",
+      "arrival_date": "03/07/2026",
+      "min_price": "-",
+      "max_price": "-",
+      "modal_price": "-"
+    }
+  ]
+}

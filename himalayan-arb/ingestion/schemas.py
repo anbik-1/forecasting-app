@@ -1,14 +1,21 @@
 """Pydantic data contracts for ingestion output.
 
-The :class:`ScrapedPriceFact` DTO is the boundary between the ingestion layer
-(P4, this package) and the persistence layer (P2, ``shared.models.PriceFact``).
-It is intentionally decoupled: parsers never touch the SQLAlchemy model
-directly, and downstream code can validate any producer against this shape.
+Two DTOs cross the boundary between the ingestion layer (P4) and downstream
+consumers:
 
-The model is ``frozen=True`` so once a parser emits a fact it cannot be
-mutated by downstream code — any transformation must construct a new instance.
-This makes reasoning about idempotent upserts in :func:`ingestion.store.store_facts`
-much easier.
+* :class:`ScrapedPriceFact` — a single (commodity, grade, market) price
+  observation.  Bound for ``shared.models.PriceFact``.  Produced by
+  structured-data scrapers (Spices Board, Agmarknet, Kalimati).
+
+* :class:`ArticleClaim` — a news / RSS entry mentioning a tracked commodity.
+  Bound for ``shared.models.Article``.  Produced by feed scrapers
+  (Kathmandu Post today; more later).  DOES NOT contain a numeric price —
+  it is a *claim candidate* awaiting Unit 4 LLM extraction (Sprint 3).
+
+Both models are ``frozen=True`` so once a parser emits a record it cannot be
+mutated by downstream code — any transformation must construct a new
+instance.  This makes reasoning about idempotent upserts in
+:mod:`ingestion.store` much easier.
 """
 
 from __future__ import annotations
@@ -85,4 +92,57 @@ class ScrapedPriceFact(BaseModel):
     )
 
 
-__all__ = ["ScrapedPriceFact"]
+__all__ = ["ScrapedPriceFact", "ArticleClaim"]
+
+
+class ArticleClaim(BaseModel):
+    """A news / RSS entry that mentions a tracked commodity.
+
+    Emitted by feed scrapers such as :mod:`ingestion.kathmandu_post`.
+    Contains *no* extracted numeric fact — only enough metadata for Unit 4's
+    LLM extractor to decide what (if anything) to pull out of the article.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid", str_strip_whitespace=True)
+
+    source_url: str = Field(
+        ...,
+        description="Canonical article URL. Doubles as a dedupe key.",
+    )
+    title: str = Field(
+        ...,
+        min_length=1,
+        description="Article title / RSS <title>. Required.",
+    )
+    summary: str | None = Field(
+        default=None,
+        description="Article summary / RSS <description>. May be empty.",
+    )
+    published_date: datetime | None = Field(
+        default=None,
+        description=(
+            "Published timestamp as reported by the feed (UTC, tz-aware). "
+            "May be None if the feed omits a date."
+        ),
+    )
+    matched_keywords: list[str] = Field(
+        default_factory=list,
+        description=(
+            "Ingestion-filter keywords that matched in title/summary. "
+            "Non-empty by construction — filters never emit unmatched rows."
+        ),
+    )
+    raw_text_hash: str = Field(
+        ...,
+        min_length=64,
+        max_length=64,
+        description="Lowercase sha256 hex of title+summary (secondary dedupe key).",
+    )
+    fetched_at: datetime = Field(
+        ...,
+        description="UTC timestamp when the feed was fetched. Timezone-aware.",
+    )
+    source_name: str = Field(
+        ...,
+        description="Human-readable source name for audit (e.g. 'kathmandu_post').",
+    )

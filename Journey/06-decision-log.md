@@ -176,3 +176,17 @@ This log is the fastest way to answer "why did we do X?" months later.
 4. U7 Backtest Harness (validation gate before capital deployment)
 5. U1 AWS deploy (moves SQLite → RDS, local → Fargate)
 **Blocking on:** User choice.
+
+---
+
+## D-17 (resolved): Go-all-in parallel swarm to build remaining ~85% + AWS deploy code
+**Timestamp:** 2026-07-04T07:28:56Z
+**User Input:** "Live-tech, go all in, backtest too,<<csrefully review my goal and do the necessary taks; use the agent swarm paraleel to build things and deploy it on AWS or provide me the proper COnstrcutuin pohas ewith the code, build , deploy"
+**Interpretation:** User wants everything built via parallel swarm: live data fetch, U4 LLM extraction, U5 reconciliation, U6 Layer B reasoning, U7 backtest, U9 alerting, U1 AWS CDK infrastructure, and deployment runbook. Explicitly wants AWS deploy or the code+runbook to deploy.
+**Approach:**
+- Wave 1 (5 parallel): data-sources-expansion, llm-agents (U4+U6-LayerB), reconciliation-and-events (U5+event-calendar seed), backtest (U7), alerting-and-dashboard-v2 (U9+dashboard enhancements)
+- Wave 2 (2 parallel, depends on Wave 1): aws-infrastructure (U1 CDK), integration-and-runbook
+- Constraint: NO `cdk deploy` in-session. NO live Anthropic calls without key. Both mockable.
+**Status:** Dispatching.
+
+---

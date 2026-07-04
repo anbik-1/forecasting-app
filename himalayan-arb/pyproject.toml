@@ -29,6 +29,18 @@ dependencies = [
     "pydantic==2.10.4",
     "pydantic-settings==2.7.1",
     "boto3==1.36.16",
+    # Ingestion — RSS feed parsing (Kathmandu Post, future Tier-2 feeds).
+    "feedparser==6.0.11",
+    # U5 backend + calendar deps.
+    "fastapi==0.115.6",
+    "uvicorn==0.34.0",
+    "hijri-converter==2.3.1",
+    # LLM agents (Unit 4 Extraction + Unit 6 Layer B) — pin exact versions.
+    # NOTE: langchain-anthropic 0.3.3 requires langchain-core>=0.3.30; we
+    # pin 0.3.31 (the lowest compatible release available on PyPI).
+    "langgraph==0.6.11",
+    "langchain-anthropic==0.3.3",
+    "langchain-core==0.3.31",
 ]
 
 [project.optional-dependencies]
@@ -36,6 +48,7 @@ dev = [
     "pytest==8.3.4",
     "pytest-asyncio==0.25.3",
     "ruff==0.9.6",
+    "freezegun==1.5.1",
 ]
 
 [project.scripts]
@@ -45,10 +58,12 @@ himalayan-ingest    = "scripts.run_ingestion:main"
 himalayan-ingest-fixture = "scripts.run_ingestion_from_fixture:main"
 himalayan-forecast  = "scripts.run_forecast:main"
 himalayan-seed-synthetic = "scripts.seed_synthetic_history:main"
+himalayan-extract   = "scripts.run_extraction:main"
+himalayan-reconcile = "scripts.run_reconciliation:main"
 
 [tool.setuptools.packages.find]
 where = ["."]
-include = ["shared*", "ingestion*", "forecast*", "dashboard*", "scripts*", "migrations*"]
+include = ["shared*", "ingestion*", "forecast*", "backtest*", "dashboard*", "scripts*", "migrations*", "extraction*", "reconciliation*", "backend*", "worker*"]
 exclude = ["tests*", "data*"]
 
 # ---------------------------------------------------------------------------

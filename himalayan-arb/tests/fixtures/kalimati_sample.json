@@ -1,0 +1,42 @@
+[
+  {
+    "name": "Ginger",
+    "unit": "Rs/Kg",
+    "min": 110,
+    "max": 130,
+    "avg": 120,
+    "date": "2026-07-03"
+  },
+  {
+    "name": "Ginger Dry",
+    "unit": "Rs/Kg",
+    "min": 380,
+    "max": 420,
+    "avg": 400,
+    "date": "2026-07-03"
+  },
+  {
+    "name": "Tomato Big(Indian)",
+    "unit": "Rs/Kg",
+    "min": 60,
+    "max": 75,
+    "avg": 68,
+    "date": "2026-07-03"
+  },
+  {
+    "name": "Onion Dry (Indian)",
+    "unit": "Rs/Kg",
+    "min": 55,
+    "max": 65,
+    "avg": 60,
+    "date": "2026-07-03"
+  },
+  {
+    "name": "Aduwa (Local)",
+    "unit": "Rs/Kg",
+    "min": 105,
+    "max": 125,
+    "avg": 115,
+    "date": "2026-07-03"
+  }
+]

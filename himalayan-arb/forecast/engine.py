@@ -1,14 +1,21 @@
-"""Forecast engine — orchestrates Layer A + Layer C and emits a
+"""Forecast engine — orchestrates Layer A + Layer B + Layer C and emits a
 :class:`ForecastResult`.
 
 The engine is a pure function of its inputs.  No DB, no HTTP, no clocks
 except the caller-supplied ``now`` (defaults to
 :func:`datetime.now(timezone.utc)`).
+
+Layer B (U6 LLM reasoning) is OFF by default so existing MVP-Zero callers
+and tests remain unchanged.  Enable it by passing ``layer_b_enabled=True``
+plus an ``llm_client`` — reconciliation logic then either bumps or
+downgrades the final confidence based on Layer A vs Layer B agreement.
 """
 
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime, timezone
+from typing import Any
 
 import pandas as pd
 
@@ -20,6 +27,7 @@ from forecast.schemas import (
     ForecastResult,
     Horizon,
     LayerAOutput,
+    LayerBOutput,
     LayerCOutput,
 )
 from shared.exceptions import ForecastError
@@ -27,6 +35,9 @@ from shared.exceptions import ForecastError
 #: Combined model version tag reported in :class:`ForecastResult`.  Since
 #: Layer A and Layer C ship together at MVP-Zero, we surface one version.
 MODEL_VERSION: str = "rules-v0.1"
+
+#: Model-version tag when Layer B (LLM reasoning) is included in the output.
+MODEL_VERSION_WITH_LAYER_B: str = "rules+layer_b-v0.1"
 
 #: Valid horizon strings.
 VALID_HORIZONS: frozenset[str] = frozenset({"1w", "2w"})
@@ -53,6 +64,12 @@ def _downgrade_confidence(current: Confidence) -> Confidence:
     """Return the next-lower confidence.  ``low`` is the floor."""
     idx = _CONFIDENCE_LADDER.index(current)
     return _CONFIDENCE_LADDER[max(0, idx - 1)]
+
+
+def _upgrade_confidence(current: Confidence) -> Confidence:
+    """Return the next-higher confidence.  ``high`` is the ceiling."""
+    idx = _CONFIDENCE_LADDER.index(current)
+    return _CONFIDENCE_LADDER[min(len(_CONFIDENCE_LADDER) - 1, idx + 1)]
 
 
 def _validate_inputs(
@@ -100,6 +117,7 @@ def _build_reasoning(
     final_direction: Direction,
     final_confidence: Confidence,
     layers_agree: bool,
+    layer_b: LayerBOutput | None = None,
 ) -> str:
     """Assemble a human-readable audit trail citing every rule that fired."""
     parts: list[str] = []
@@ -153,6 +171,18 @@ def _build_reasoning(
             if age is not None
             else "No staleness."
         )
+    if layer_b is not None:
+        parts.append(
+            f"Layer B (LLM): direction={layer_b.direction}, "
+            f"magnitude={layer_b.magnitude_band}, "
+            f"confidence={layer_b.confidence}, "
+            f"rules_referenced={layer_b.rules_referenced}. "
+            f"Reasoning: {layer_b.reasoning}"
+        )
+        if layer_b.event_calendar_influence:
+            parts.append(
+                f"Event calendar: {layer_b.event_calendar_influence}"
+            )
     return " ".join(parts)
 
 
@@ -162,6 +192,10 @@ def forecast_price(
     grade: str,
     horizon: str,
     now: datetime | None = None,
+    *,
+    layer_b_enabled: bool = False,
+    llm_client: Any | None = None,
+    event_calendar_entries: list[dict[str, Any]] | None = None,
 ) -> ForecastResult:
     """Produce a directional forecast for ``(commodity, grade, horizon)``.
 
@@ -178,6 +212,19 @@ def forecast_price(
     now:
         Optional UTC "now" — inject in tests to freeze staleness/sparse-data
         computations.  Defaults to :func:`datetime.now(timezone.utc)`.
+    layer_b_enabled:
+        If ``True``, invoke the U6 :class:`~forecast.layer_b.LayerBReasoner`
+        after Layer A.  When Layer A and Layer B agree the final confidence
+        is bumped one notch (up to 'high').  When they disagree, Layer A's
+        direction wins but confidence is downgraded — Layer B's narrative
+        still lands in the ``layer_b_output`` field for audit.  Default
+        ``False`` preserves backward compatibility with MVP-Zero callers.
+    llm_client:
+        :class:`shared.llm_client.LLMClient` instance.  Required when
+        ``layer_b_enabled`` is True; ignored otherwise.
+    event_calendar_entries:
+        Optional list of dicts describing active event-calendar entries.
+        Forwarded to Layer B as-is.
 
     Returns
     -------
@@ -206,6 +253,32 @@ def forecast_price(
     layer_a: LayerAOutput = run_layer_a(facts_df, commodity, grade, horizon, now=now)
     layer_c: LayerCOutput = run_layer_c(facts_df, commodity, grade, horizon)
 
+    # -------- Layer B (optional, U6) ----------------------------------- #
+    layer_b: LayerBOutput | None = None
+    if layer_b_enabled:
+        if llm_client is None:
+            raise ForecastError(
+                "layer_b_enabled=True but no llm_client supplied",
+                context={"commodity": commodity, "grade": grade},
+            )
+        # Lazy import so the forecast engine still imports cleanly when
+        # LangGraph isn't installed (e.g. minimal deploys).
+        from forecast.layer_b import LayerBReasoner  # noqa: WPS433
+
+        reasoner = LayerBReasoner(llm_client=llm_client)
+        # Layer B's ``reason`` is async — we invoke it via asyncio.run inside
+        # this synchronous entry point so callers don't need to be async.
+        layer_b = asyncio.run(
+            reasoner.reason(
+                facts_df=facts_df,
+                commodity=commodity,
+                grade=grade,
+                horizon=horizon,
+                layer_a_output=layer_a.model_dump(),
+                event_calendar_entries=event_calendar_entries or [],
+            )
+        )
+
     # ---- Reconciliation ------------------------------------------------- #
     final_direction: Direction
     final_confidence: Confidence
@@ -231,6 +304,14 @@ def forecast_price(
         if not layers_agree:
             final_confidence = _downgrade_confidence(final_confidence)
 
+        # Layer B reconciliation: bump on agreement, downgrade on disagreement.
+        # Layer A still dominates the DIRECTION; Layer B is a confidence lens.
+        if layer_b is not None:
+            if layer_b.direction == layer_a.direction:
+                final_confidence = _upgrade_confidence(final_confidence)
+            else:
+                final_confidence = _downgrade_confidence(final_confidence)
+
     evidence_fact_ids = [int(x) for x in slice_df["id"].tolist()]
 
     reasoning = _build_reasoning(
@@ -242,6 +323,7 @@ def forecast_price(
         final_direction=final_direction,
         final_confidence=final_confidence,
         layers_agree=layers_agree,
+        layer_b=layer_b,
     )
 
     # ``horizon`` is validated above; the cast satisfies the Literal type.
@@ -258,9 +340,12 @@ def forecast_price(
         evidence_fact_ids=evidence_fact_ids,
         layer_a_output=layer_a.model_dump(),
         layer_c_output=layer_c.model_dump(),
+        layer_b_output=layer_b.model_dump() if layer_b is not None else None,
         layers_agree=layers_agree,
         staleness_flag=layer_a.staleness_flag,
-        model_version=MODEL_VERSION,
+        model_version=(
+            MODEL_VERSION_WITH_LAYER_B if layer_b is not None else MODEL_VERSION
+        ),
         generated_at=now,
     )
 
@@ -269,6 +354,7 @@ __all__ = [
     "LAYER_A_VERSION",
     "LAYER_C_VERSION",
     "MODEL_VERSION",
+    "MODEL_VERSION_WITH_LAYER_B",
     "REQUIRED_COLUMNS",
     "VALID_HORIZONS",
     "forecast_price",

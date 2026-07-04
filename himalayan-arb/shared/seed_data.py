@@ -172,19 +172,65 @@ def seed_grade_taxonomy(session: Session) -> int:
 
 
 # ---------------------------------------------------------------------------
-# Sources registry — MVP-Zero: Spices Board India daily large-cardamom prices
+# Sources registry — all Tier-1/Tier-2 upstreams for Unit 3 expansion.
+#
+# Every source name is exported so ingestion / scheduler code can look it up
+# without duplicating the string literal.
 # ---------------------------------------------------------------------------
 
 # Name of the MVP-Zero source; exported so ingestion code can look it up
 # without duplicating the string.
 SPICES_BOARD_SOURCE_NAME = "Spices Board India — Large Cardamom Daily Prices"
+AGMARKNET_SOURCE_NAME = "Agmarknet (data.gov.in) — Ginger Daily Prices"
+KATHMANDU_POST_SOURCE_NAME = "Kathmandu Post — RSS Commodity Mentions"
+KALIMATI_SOURCE_NAME = "Kalimati Wholesale Market — Ginger Rates"
+
+
+# Source seed data — kept as tuples so re-runs are deterministic and easy to
+# review.  Each tuple:
+#   (name, domain, tier, commodity_relevance, poll_frequency_hours)
+_SOURCE_SEEDS: tuple[
+    tuple[str, str, int, list[str], int], ...
+] = (
+    (
+        SPICES_BOARD_SOURCE_NAME,
+        "indianspices.com",
+        1,
+        [Commodity.LARGE_CARDAMOM.value],
+        24,
+    ),
+    (
+        AGMARKNET_SOURCE_NAME,
+        "api.data.gov.in",
+        1,
+        [Commodity.GINGER.value],
+        24,
+    ),
+    (
+        KATHMANDU_POST_SOURCE_NAME,
+        "kathmandupost.com",
+        2,
+        [
+            Commodity.LARGE_CARDAMOM.value,
+            Commodity.GINGER.value,
+            Commodity.BROOM_GRASS.value,
+        ],
+        6,
+    ),
+    (
+        KALIMATI_SOURCE_NAME,
+        "kalimati.rate.pipeit.com.np",
+        2,
+        [Commodity.GINGER.value],
+        24,
+    ),
+)
 
 
 def seed_sources_registry(session: Session) -> int:
-    """Insert the MVP-Zero source rows into :class:`SourceRegistry`.
+    """Insert the Tier-1/Tier-2 source rows into :class:`SourceRegistry`.
 
-    Currently seeds a single row (Spices Board India).  Existing rows keyed by
-    ``name`` are left untouched (idempotent).
+    Idempotent — existing rows keyed by ``name`` are left untouched.
 
     Parameters
     ----------
@@ -198,24 +244,22 @@ def seed_sources_registry(session: Session) -> int:
         Number of new rows inserted (0 if everything was already present).
     """
     inserted = 0
-
-    exists = session.execute(
-        select(SourceRegistry.id).where(
-            SourceRegistry.name == SPICES_BOARD_SOURCE_NAME
-        )
-    ).scalar_one_or_none()
-
-    if exists is None:
+    for name, domain, tier, relevance, poll_hours in _SOURCE_SEEDS:
+        exists = session.execute(
+            select(SourceRegistry.id).where(SourceRegistry.name == name)
+        ).scalar_one_or_none()
+        if exists is not None:
+            continue
         session.add(
             SourceRegistry(
-                name=SPICES_BOARD_SOURCE_NAME,
-                domain="indianspices.com",
-                tier=1,
-                # commodity_relevance stored as JSON list of Commodity.value
-                # strings — kept as strings (not enum instances) so the JSON
-                # column round-trips cleanly on SQLite and Postgres.
-                commodity_relevance=[Commodity.LARGE_CARDAMOM.value],
-                poll_frequency_hours=24,
+                name=name,
+                domain=domain,
+                tier=tier,
+                # commodity_relevance stored as JSON list of string values —
+                # kept as strings (not enum instances) so the JSON column
+                # round-trips cleanly on SQLite and Postgres.
+                commodity_relevance=relevance,
+                poll_frequency_hours=poll_hours,
                 enabled=True,
             )
         )
@@ -255,4 +299,7 @@ __all__ = [
     "seed_sources_registry",
     "SEED_ALL",
     "SPICES_BOARD_SOURCE_NAME",
+    "AGMARKNET_SOURCE_NAME",
+    "KATHMANDU_POST_SOURCE_NAME",
+    "KALIMATI_SOURCE_NAME",
 ]
