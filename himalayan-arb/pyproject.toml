@@ -54,6 +54,13 @@ dev = [
     "ruff==0.9.6",
     "freezegun==1.5.1",
 ]
+# ``pip install -e '.[infra]'`` — needed to run ``python -m infra.app``,
+# ``cdk synth``, or ``pytest infra/tests``.  Kept out of the base install so
+# runtime worker/backend/dashboard containers stay small.
+infra = [
+    "aws-cdk-lib==2.170.0",
+    "constructs==10.4.2",
+]
 
 [project.scripts]
 # Stubs: P5 will implement the ``main`` callables in each script module.
@@ -68,7 +75,7 @@ himalayan-alerts    = "scripts.run_alerts:main"
 
 [tool.setuptools.packages.find]
 where = ["."]
-include = ["shared*", "ingestion*", "forecast*", "backtest*", "dashboard*", "scripts*", "migrations*", "extraction*", "reconciliation*", "backend*", "worker*", "alerting*"]
+include = ["shared*", "ingestion*", "forecast*", "backtest*", "dashboard*", "scripts*", "migrations*", "extraction*", "reconciliation*", "backend*", "worker*", "alerting*", "infra*"]
 exclude = ["tests*", "data*"]
 
 # ---------------------------------------------------------------------------
