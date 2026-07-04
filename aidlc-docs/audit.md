@@ -26,3 +26,38 @@
 - **Next Phase**: Requirements Analysis (with parallel research feeding in)
 
 ---
+
+## Requirements Synthesis
+**Timestamp**: 2026-07-03T21:43:00Z
+**AI Response**: Synthesised four parallel research tracks (Market Analysis, Data Sources, Architecture, Forecasting Methodology) into a coherent Requirements Document. Produced two files:
+- `aidlc-docs/inception/requirements/requirements.md` (807 lines) — full 13-section requirements document with 60+ numbered FRs, 20 NFRs, refined data model with 8 tables, external-dependency criticality mapping, 12-item assumption register with detection mechanisms, top-8 risk register, out-of-scope list, and traceability matrix.
+- `aidlc-docs/inception/requirements/requirements-summary.md` (81 lines) — 700-word executive summary.
+
+Key positions baked in:
+- Realistic 58-68% directional accuracy target (NOT 95%).
+- Publish only 1-week and 2-week directional forecasts; Amriso seasonal-only.
+- Every forecast has ≥3 evidence fact-store IDs; forecasts without evidence are rejected.
+- Human review gate on HIGH-confidence forecasts, conflict-flagged forecasts, anchor-grade reconciliation conflicts, and ad-hoc event calendar entries.
+- Event Calendar is a first-class Postgres table with human curators, versioning, RBAC.
+- Grade taxonomy corrections: "Bold / Jumbo Jet / Ordinary" (NOT user spec's "Jumbo Jet / SD / Ordinary"); AGEB/super-bold removed as they are Elettaria (small green cardamom, Kerala) grades not applicable to Amomum subulatum.
+- Species disambiguation (FR-EXT-2) enforced with anti-confusion unit test.
+- 8 explicit contradiction notes documenting where research tracks disagreed or where user spec was contradicted by research.
+**Context**: Requirements Analysis stage synthesis complete. Awaiting user approval before proceeding to Application Design.
+
+---
+
+## Steering Message (Folder Confusion)
+**Timestamp**: 2026-07-04T05:15:00Z
+**User Input**: "I am confuse previosuly there was aws-aidlc-rule-details / common / construction / inception / operations / settings / steering/aws-aidlc-rules"
+**AI Response**: Verified `.kiro/` blueprint is fully intact and unchanged. Clarified two-folder mental model: `.kiro/` = reusable AI-DLC blueprint (never modified), `aidlc-docs/` = per-project output for this session, future `himalayan-arb/` = application code in Construction phase.
+**Context**: Steering clarification during Inception phase.
+
+---
+
+## Requirements Approval (Implicit)
+**Timestamp**: 2026-07-04T05:17:58Z
+**User Input**: "ok now continue with your work;"
+**AI Response**: Interpreting as implicit approval of Requirements Document and the 5 flagged decisions (accuracy target 58-68%, grade taxonomy Bold/JJ/Ordinary, publish 1w+2w only + Amriso monthly, LangGraph self-hosted on Fargate for MVP, Anthropic direct API). Proceeding to User Stories + Workflow Planning in parallel, then Application Design + Units Generation.
+**Context**: Inception phase - moving from Requirements to Design.
+
+---
