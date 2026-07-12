@@ -1,5 +1,9 @@
 # AI-DLC-withKiro-
+<<<<<<< HEAD
 #Biku
+=======
+
+>>>>>>> d3e3e46346105e7d19b8d851da174b9cfe05ef34
 Blueprint for running the **AI-Driven Development Lifecycle (AI-DLC)** methodology inside [Kiro CLI](https://github.com/aws/kiro), the AI assistant that guides a project from idea to deployed code through structured phases.
 
 This repository is the *starting scaffold* — the rules, agents, and steering files that make Kiro follow the AI-DLC workflow. Real project code is generated *on top of* this scaffold during each Kiro session.
