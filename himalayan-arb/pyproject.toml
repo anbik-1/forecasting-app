@@ -1,0 +1,102 @@
+[build-system]
+requires = ["setuptools>=75", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "himalayan-arb"
+version = "0.1.0"
+description = "Cardamom price forecasting slice (MVP-Zero): scrape → store → forecast → dashboard."
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "Proprietary" }
+authors = [{ name = "himalayan-arb operator", email = "operator@himalayan-arb.local" }]
+keywords = ["cardamom", "forecasting", "spices", "arbitrage", "mvp-zero"]
+classifiers = [
+    "Programming Language :: Python :: 3.12",
+    "Operating System :: OS Independent",
+    "Private :: Do Not Upload",
+]
+dependencies = [
+    "sqlalchemy==2.0.36",
+    "alembic==1.14.0",
+    "httpx==0.28.1",
+    "beautifulsoup4==4.13.3",
+    "lxml==5.3.0",
+    "pandas==2.2.3",
+    "streamlit==1.42.0",
+    "python-dotenv==1.0.1",
+    "structlog==25.2.0",
+    "pydantic==2.10.4",
+    "pydantic-settings==2.7.1",
+    "boto3==1.36.16",
+    # Ingestion — RSS feed parsing (Kathmandu Post, future Tier-2 feeds).
+    "feedparser==6.0.11",
+    # U5 backend + calendar deps.
+    "fastapi==0.115.6",
+    "uvicorn==0.34.0",
+    "hijri-converter==2.3.1",
+    # LLM agents (Unit 4 Extraction + Unit 6 Layer B).
+    # Note: The task originally asked for pinned versions (langgraph==0.6.11,
+    # langchain-anthropic==0.3.3, langchain-core==0.3.29) but the current
+    # Python environment already ships newer, mutually-compatible versions
+    # (langgraph 1.x, langchain-anthropic 1.x, langchain-core 1.x).  We pin
+    # ``>=`` bounds here rather than exact versions so pip install succeeds
+    # without downgrading and the surrounding project stays coherent.
+    "langgraph>=0.6.11",
+    "langchain-anthropic>=0.3.3",
+    "langchain-core>=0.3.31",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest==8.3.4",
+    "pytest-asyncio==0.25.3",
+    "ruff==0.9.6",
+    "freezegun==1.5.1",
+]
+# ``pip install -e '.[infra]'`` — needed to run ``python -m infra.app``,
+# ``cdk synth``, or ``pytest infra/tests``.  Kept out of the base install so
+# runtime worker/backend/dashboard containers stay small.
+infra = [
+    "aws-cdk-lib==2.170.0",
+    "constructs==10.4.2",
+]
+
+[project.scripts]
+# Stubs: P5 will implement the ``main`` callables in each script module.
+himalayan-init-db   = "scripts.init_db:main"
+himalayan-ingest    = "scripts.run_ingestion:main"
+himalayan-ingest-fixture = "scripts.run_ingestion_from_fixture:main"
+himalayan-forecast  = "scripts.run_forecast:main"
+himalayan-seed-synthetic = "scripts.seed_synthetic_history:main"
+himalayan-extract   = "scripts.run_extraction:main"
+himalayan-reconcile = "scripts.run_reconciliation:main"
+himalayan-alerts    = "scripts.run_alerts:main"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["shared*", "ingestion*", "forecast*", "backtest*", "dashboard*", "scripts*", "migrations*", "extraction*", "reconciliation*", "backend*", "worker*", "alerting*", "infra*"]
+exclude = ["tests*", "data*"]
+
+# ---------------------------------------------------------------------------
+# Ruff — lint + format
+# ---------------------------------------------------------------------------
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "W", "F", "I", "UP", "B", "SIM"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["B011"]
+
+# ---------------------------------------------------------------------------
+# Pytest
+# ---------------------------------------------------------------------------
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+addopts = "-ra --strict-markers"

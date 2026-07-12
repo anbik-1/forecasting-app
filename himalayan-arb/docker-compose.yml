@@ -1,0 +1,52 @@
+# himalayan-arb — optional local Postgres stack.
+#
+# SQLite is the DEFAULT dev backend (nothing to spin up — just `make demo`).
+# Use this compose file only when you explicitly want to test against Postgres
+# locally: `docker-compose up --build`.
+#
+# All secrets/URLs come from the `.env` file at repo root (see .env.example).
+# Nothing is hardcoded in this file except image tags and internal ports.
+
+services:
+
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      # These are read from .env; documented here so it's obvious what's needed.
+      POSTGRES_USER:     ${POSTGRES_USER:-himalayan}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-himalayan}
+      POSTGRES_DB:       ${POSTGRES_DB:-himalayan}
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-himalayan}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    env_file:
+      - .env
+    environment:
+      # Point the app at the compose Postgres by default.  Override in .env if
+      # you'd rather have the container talk to SQLite (bind-mount ./data).
+      DB_URL: ${DB_URL:-postgresql://himalayan:himalayan@postgres:5432/himalayan}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "8501:8501"
+    volumes:
+      - ./:/app
+    command: ["streamlit", "run", "dashboard/app.py", "--server.address", "0.0.0.0"]
+
+volumes:
+  postgres_data:

@@ -1,0 +1,54 @@
+# ---------------------------------------------------------------------------
+# himalayan-arb — .gitignore
+# ---------------------------------------------------------------------------
+
+# --- Secrets & local state -------------------------------------------------
+.env
+.env.*
+!.env.example
+
+# --- Local databases -------------------------------------------------------
+data/*.db
+data/*.db-journal
+data/*.sqlite
+data/*.sqlite3
+
+# --- Python ---------------------------------------------------------------
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+
+# Distribution / packaging
+build/
+dist/
+*.egg-info/
+*.egg
+.eggs/
+pip-wheel-metadata/
+
+# Virtual environments
+.venv/
+venv/
+env/
+ENV/
+
+# --- Tooling caches -------------------------------------------------------
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+.coverage.*
+htmlcov/
+.tox/
+.nox/
+
+# --- IDE / editor ---------------------------------------------------------
+.vscode/
+.idea/
+*.swp
+*.swo
+.DS_Store
+
+# --- OS / misc ------------------------------------------------------------
+Thumbs.db
