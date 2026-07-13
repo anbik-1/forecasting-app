@@ -32,6 +32,9 @@ ingest-dry:  ## Fetch + parse SOURCE=<name> without persisting (dry-run)
 ingest-fixture:  ## Run ingestion from the local fixture HTML (offline demo)
 	$(PYTHON) -m scripts.run_ingestion_from_fixture
 
+backfill:  ## Backfill historical prices from the Spices Board archive (PAGES=30)
+	$(PYTHON) -m scripts.backfill_spices_board --pages $(or $(PAGES),30)
+
 scheduler:  ## Run the local-dev polling scheduler (LOCAL ONLY — AWS uses EventBridge)
 	$(PYTHON) -m worker.scheduler
 

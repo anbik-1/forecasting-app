@@ -36,6 +36,33 @@ def _sorted_prices(df: pd.DataFrame) -> pd.DataFrame:
     return out
 
 
+def _location_groups(df: pd.DataFrame) -> list[pd.DataFrame]:
+    """Split ``df`` into one group per market/location.
+
+    Markets trade at persistently different price levels (Siliguri large
+    cardamom runs ~25% above Singtam), so any latest-vs-reference comparison
+    is only meaningful *within* a market.  A missing ``location`` column or
+    NULL locations fall into a single group.
+    """
+    if "location" not in df.columns:
+        return [df]
+    return [g for _, g in df.groupby(df["location"].fillna(""), sort=False)]
+
+
+def _majority_direction(directions: list[Direction]) -> Direction:
+    """Majority vote across per-market directions; ties are ``'stable'``."""
+    if not directions:
+        return "stable"
+    counts = {
+        "up": directions.count("up"),
+        "down": directions.count("down"),
+        "stable": directions.count("stable"),
+    }
+    best = max(counts.values())
+    winners = [d for d, c in counts.items() if c == best]
+    return winners[0] if len(winners) == 1 else "stable"
+
+
 def _moving_average(prices: pd.Series, window: int) -> float:
     """Trailing-``window`` mean of ``prices``, or NaN if too short."""
     if len(prices) < window:
@@ -58,16 +85,23 @@ def _classify_delta(latest: float, reference: float) -> Direction:
 def naive_forecast(df: pd.DataFrame) -> Direction:
     """Persistence (random-walk) forecast: last price carries forward.
 
-    Compares the last observed price to the *previous* observed price.
-    If we only have one observation, the direction is ``'stable'``.
+    Compares the last observed price to the *previous* observed price
+    **within each market**, then majority-votes across markets — comparing
+    the last two pooled rows would difference two different markets' price
+    levels whenever multiple markets report on the same date.
+    If no market has two observations, the direction is ``'stable'``.
     """
     if df.empty:
         return "stable"
-    sorted_df = _sorted_prices(df)
-    prices = sorted_df["value_numeric"].astype(float)
-    if len(prices) < 2:
-        return "stable"
-    return _classify_delta(float(prices.iloc[-1]), float(prices.iloc[-2]))
+    directions: list[Direction] = []
+    for group in _location_groups(df):
+        prices = _sorted_prices(group)["value_numeric"].astype(float)
+        if len(prices) < 2:
+            continue
+        directions.append(
+            _classify_delta(float(prices.iloc[-1]), float(prices.iloc[-2]))
+        )
+    return _majority_direction(directions)
 
 
 def seasonal_naive_forecast(
@@ -82,21 +116,33 @@ def seasonal_naive_forecast(
     """
     if df.empty:
         return "stable", None
-    sorted_df = _sorted_prices(df)
-    latest_date = pd.to_datetime(sorted_df["event_date"].iloc[-1]).date()
-    target = latest_date - timedelta(days=horizon_days)
 
-    # Consider only facts strictly older than the latest row.
-    older = sorted_df.iloc[:-1].copy()
-    if older.empty:
+    directions: list[Direction] = []
+    references: list[float] = []
+    for group in _location_groups(df):
+        sorted_df = _sorted_prices(group)
+        if len(sorted_df) < 2:
+            continue
+        latest_date = pd.to_datetime(sorted_df["event_date"].iloc[-1]).date()
+        target = latest_date - timedelta(days=horizon_days)
+
+        # Consider only facts strictly older than this market's latest row.
+        older = sorted_df.iloc[:-1].copy()
+        older["_edate"] = pd.to_datetime(older["event_date"]).dt.date
+        # Nearest fact to ``target`` (ties broken by newer).
+        older["_dist"] = older["_edate"].apply(lambda d: abs((d - target).days))
+        older.sort_values(["_dist", "_edate"], ascending=[True, False], inplace=True)
+        reference_price = float(older["value_numeric"].iloc[0])
+        latest_price = float(sorted_df["value_numeric"].iloc[-1])
+        directions.append(_classify_delta(latest_price, reference_price))
+        references.append(reference_price)
+
+    if not directions:
         return "stable", None
-    older["_edate"] = pd.to_datetime(older["event_date"]).dt.date
-    # Pick the fact whose date is nearest to ``target`` (ties broken by newer).
-    older["_dist"] = older["_edate"].apply(lambda d: abs((d - target).days))
-    older.sort_values(["_dist", "_edate"], ascending=[True, False], inplace=True)
-    reference_price = float(older["value_numeric"].iloc[0])
-    latest_price = float(sorted_df["value_numeric"].iloc[-1])
-    return _classify_delta(latest_price, reference_price), reference_price
+    # Median reference across markets — narrative only; direction comes from
+    # the per-market vote, never from cross-market price levels.
+    median_ref = float(pd.Series(references).median())
+    return _majority_direction(directions), median_ref
 
 
 def run_layer_c(
@@ -116,11 +162,27 @@ def run_layer_c(
     """
     filtered = df[(df["commodity"] == commodity) & (df["grade"] == grade)]
     sorted_df = _sorted_prices(filtered)
-    prices = sorted_df["value_numeric"].astype(float)
 
-    latest_price = float(prices.iloc[-1]) if len(prices) else float("nan")
-    ma7 = _moving_average(prices, 7)
-    ma14 = _moving_average(prices, 14)
+    # Cross-market medians of per-market stats — reporting/sanity fields
+    # only; directions below come from per-market comparisons.
+    per_latest: list[float] = []
+    per_ma7: list[float] = []
+    per_ma14: list[float] = []
+    for group in _location_groups(sorted_df):
+        prices = _sorted_prices(group)["value_numeric"].astype(float)
+        if not len(prices):
+            continue
+        per_latest.append(float(prices.iloc[-1]))
+        per_ma7.append(_moving_average(prices, 7))
+        per_ma14.append(_moving_average(prices, 14))
+
+    def _median(values: list[float]) -> float:
+        clean = [v for v in values if not math.isnan(v)]
+        return float(pd.Series(clean).median()) if clean else float("nan")
+
+    latest_price = _median(per_latest)
+    ma7 = _median(per_ma7)
+    ma14 = _median(per_ma14)
 
     lag_days = HORIZON_LAG_DAYS.get(horizon, 7)
     naive_dir = naive_forecast(sorted_df)

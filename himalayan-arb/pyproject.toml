@@ -67,6 +67,7 @@ infra = [
 himalayan-init-db   = "scripts.init_db:main"
 himalayan-ingest    = "scripts.run_ingestion:main"
 himalayan-ingest-fixture = "scripts.run_ingestion_from_fixture:main"
+himalayan-backfill-spices-board = "scripts.backfill_spices_board:main"
 himalayan-forecast  = "scripts.run_forecast:main"
 himalayan-seed-synthetic = "scripts.seed_synthetic_history:main"
 himalayan-extract   = "scripts.run_extraction:main"

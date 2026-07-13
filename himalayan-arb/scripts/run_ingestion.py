@@ -103,16 +103,10 @@ async def _fetch_and_parse_price_source(
         )
 
     if source == "kalimati":
-        from ingestion.kalimati import fetch_kalimati, parse_kalimati_payload
+        from ingestion.kalimati import fetch_and_parse
 
-        records = await fetch_kalimati(config=config)
-        if not records:
-            return []
-        return parse_kalimati_payload(
-            records=records,
-            source_url=config.kalimati_api_url,
-            fetch_dt=fetch_dt,
-        )
+        # Official kalimatimarket.gov.np page first, wrapper API fallback.
+        return await fetch_and_parse(config=config)
 
     raise ValueError(f"Unknown price-fact source: {source!r}")
 
