@@ -41,13 +41,6 @@ def main() -> int:
 
         with session_scope(config=config) as session:
             counts = SEED_ALL(session)
-
-        # Event calendar (harvest windows, festival/Ramadan demand pulses,
-        # historical shocks) — idempotent, same as the reference seeds.
-        from shared.seed_events import seed_events
-
-        with session_scope(config=config) as session:
-            counts["event_calendar"] = sum(seed_events(session).values())
         log.info("init_db.complete", seeded=counts)
         return 0
     except Exception as exc:  # noqa: BLE001 - top-level script boundary
