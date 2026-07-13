@@ -43,16 +43,12 @@ if TYPE_CHECKING:
 
 RATE_LIMIT_KEY: str = "kalimati"
 SOURCE_TIER: int = 2  # community wrapper, not the primary Kalimati site
-OFFICIAL_SOURCE_TIER: int = 1  # kalimatimarket.gov.np is the official market site
 COMMODITY_SLUG: str = "ginger"
 FORM_SLUG: str = "fresh"
 MARKET_SLUG: str = "kathmandu"  # Kalimati IS the Kathmandu wholesale market
 PRICE_UNIT: str = "NPR/kg"
 
-_GINGER_NAME_TOKENS: tuple[str, ...] = ("ginger", "aduwa", "aduva", "अदुवा")
-
-# Devanagari → ASCII digit translation for the official Nepali-language page.
-_DEVANAGARI_DIGITS = str.maketrans("०१२३४५६७८९", "0123456789")
+_GINGER_NAME_TOKENS: tuple[str, ...] = ("ginger", "aduwa", "aduva")
 
 _RETRY_BASE_DELAY_SECONDS: float = 1.0
 _MIN_REQUEST_INTERVAL_SECONDS: float = 2.0
@@ -80,7 +76,7 @@ def _build_transport() -> httpx.AsyncBaseTransport:
     return httpx.AsyncHTTPTransport(retries=0)
 
 
-def _resolve_config(config: Config | None) -> Config:
+def _resolve_config(config: "Config | None") -> "Config":
     if config is not None:
         return config
     from shared.config import Config as _Config  # noqa: N813
@@ -94,7 +90,7 @@ def _resolve_config(config: Config | None) -> Config:
 
 
 async def fetch_kalimati(
-    config: Config | None = None,
+    config: "Config | None" = None,
 ) -> list[dict[str, Any]]:
     """Fetch the Kalimati wholesale rate list.
 
@@ -353,176 +349,14 @@ def parse_kalimati_payload(
 
 
 # ---------------------------------------------------------------------------
-# Official kalimatimarket.gov.np HTML source (primary since 2026-07;
-# the community wrapper API went dark and is now the fallback).
-# ---------------------------------------------------------------------------
-
-
-async def fetch_kalimati_official(config: Config | None = None) -> str:
-    """Fetch the official Kalimati daily price page. Soft-fails to ``""``.
-
-    Same best-effort discipline as :func:`fetch_kalimati`: any network error,
-    4xx/5xx, or empty body logs a WARNING and returns an empty string.
-    """
-    cfg = _resolve_config(config)
-    url: str = cfg.kalimati_official_url
-    headers = {
-        "User-Agent": cfg.http_user_agent,
-        "Accept": "text/html,application/xhtml+xml",
-    }
-    transport = _build_transport()
-    try:
-        async with httpx.AsyncClient(
-            transport=transport,
-            timeout=float(cfg.http_timeout_seconds),
-            headers=headers,
-            follow_redirects=True,
-        ) as client:
-            response = await client.get(url)
-            _log.info(
-                "kalimati.fetch_official",
-                source=RATE_LIMIT_KEY,
-                url=url,
-                status=response.status_code,
-                bytes=len(response.content),
-            )
-            if 200 <= response.status_code < 300 and response.text.strip():
-                return response.text
-            _log.warning(
-                "kalimati.official_bad_status",
-                source=RATE_LIMIT_KEY,
-                url=url,
-                status=response.status_code,
-            )
-    except httpx.RequestError as exc:
-        _log.warning(
-            "kalimati.official_network_error",
-            source=RATE_LIMIT_KEY,
-            url=url,
-            error=repr(exc),
-        )
-    return ""
-
-
-def _parse_devanagari_price(raw: str) -> float | None:
-    """Parse a price cell like ``रू १,०००.००`` (or plain ASCII) to float."""
-    if raw is None:
-        return None
-    text = str(raw).translate(_DEVANAGARI_DIGITS)
-    cleaned = "".join(ch for ch in text if ch.isdigit() or ch == ".")
-    if not cleaned or cleaned == ".":
-        return None
-    try:
-        val = float(cleaned)
-    except ValueError:
-        return None
-    return val if val > 0 else None
-
-
-def parse_kalimati_html(
-    html: str,
-    source_url: str,
-    fetch_dt: datetime | None = None,
-) -> list[ScrapedPriceFact]:
-    """Parse the official Kalimati price table, filtered to ginger.
-
-    The page renders ``<table id="commodityPriceParticular">`` with columns
-    कृषि उपज (commodity) | ईकाइ (unit) | न्यूनतम (min) | अधिकतम (max) |
-    औसत (avg), all prices in Devanagari numerals.  Never raises — a missing
-    table or malformed rows log a WARNING and yield an empty/partial list.
-    """
-    from bs4 import BeautifulSoup
-
-    if fetch_dt is None:
-        fetch_dt = datetime.now(tz=UTC)
-    elif fetch_dt.tzinfo is None:
-        fetch_dt = fetch_dt.replace(tzinfo=UTC)
-
-    soup = BeautifulSoup(html, "lxml")
-    table = soup.find("table", id="commodityPriceParticular") or soup.find("table")
-    if table is None:
-        _log.warning(
-            "kalimati.official_table_missing",
-            source=RATE_LIMIT_KEY,
-            source_url=source_url,
-        )
-        return []
-
-    facts: list[ScrapedPriceFact] = []
-    for idx, row in enumerate(table.find_all("tr")):
-        cells = row.find_all("td")
-        if len(cells) < 5:
-            continue
-        name_raw = cells[0].get_text(strip=True)
-        name_lower = name_raw.lower()
-        if not any(tok in name_lower or tok in name_raw for tok in _GINGER_NAME_TOKENS):
-            continue
-
-        min_p = _parse_devanagari_price(cells[2].get_text(strip=True))
-        max_p = _parse_devanagari_price(cells[3].get_text(strip=True))
-        avg_p = _parse_devanagari_price(cells[4].get_text(strip=True))
-
-        price = avg_p
-        note_parts = [f"kalimati official row {idx}", f"name={name_raw!r}"]
-        if price is None and min_p is not None and max_p is not None:
-            price = (min_p + max_p) / 2.0
-            note_parts.append("avg missing; used mean(min,max)")
-        if price is None:
-            _stdlog.warning(
-                "kalimati.official_skip_no_price idx=%d name=%r", idx, name_raw
-            )
-            continue
-
-        facts.append(
-            ScrapedPriceFact(
-                commodity=COMMODITY_SLUG,
-                grade="fresh",
-                form=FORM_SLUG,
-                value_numeric=price,
-                unit=PRICE_UNIT,
-                location=MARKET_SLUG,
-                event_date=fetch_dt.date(),
-                fetch_datetime=fetch_dt,
-                source_url=source_url,
-                source_tier=OFFICIAL_SOURCE_TIER,
-                confidence="high",
-                extraction_note="; ".join(note_parts),
-            )
-        )
-
-    _log.info(
-        "kalimati.official_parse_complete",
-        source=RATE_LIMIT_KEY,
-        source_url=source_url,
-        facts_emitted=len(facts),
-    )
-    return facts
-
-
-# ---------------------------------------------------------------------------
 # One-shot convenience
 # ---------------------------------------------------------------------------
 
 
-async def fetch_and_parse(config: Config | None = None) -> list[ScrapedPriceFact]:
-    """Fetch + filter + shape into ScrapedPriceFact list. Never raises.
-
-    Tries the official kalimatimarket.gov.np page first (Tier-1); falls back
-    to the community wrapper API (Tier-2) when the official page yields
-    nothing.
-    """
+async def fetch_and_parse(config: "Config | None" = None) -> list[ScrapedPriceFact]:
+    """Fetch + filter + shape into ScrapedPriceFact list. Never raises."""
     cfg = _resolve_config(config)
     fetch_dt = datetime.now(UTC)
-
-    html = await fetch_kalimati_official(config=cfg)
-    if html:
-        facts = parse_kalimati_html(
-            html, source_url=cfg.kalimati_official_url, fetch_dt=fetch_dt
-        )
-        if facts:
-            return facts
-        _log.warning("kalimati.official_no_ginger_rows", source=RATE_LIMIT_KEY)
-
     records = await fetch_kalimati(config=cfg)
     if not records:
         return []
@@ -534,14 +368,11 @@ async def fetch_and_parse(config: Config | None = None) -> list[ScrapedPriceFact
 __all__ = [
     "RATE_LIMIT_KEY",
     "SOURCE_TIER",
-    "OFFICIAL_SOURCE_TIER",
     "COMMODITY_SLUG",
     "FORM_SLUG",
     "MARKET_SLUG",
     "PRICE_UNIT",
     "fetch_kalimati",
-    "fetch_kalimati_official",
     "parse_kalimati_payload",
-    "parse_kalimati_html",
     "fetch_and_parse",
 ]

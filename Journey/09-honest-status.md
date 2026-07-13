@@ -1,42 +1,8 @@
 # 09 — Honest Project Status
 
-**Last updated:** 2026-07-13 (addendum below; original 2026-07-04 assessment retained underneath)
+**Last updated:** 2026-07-04T07:26:03Z
 
----
-
-## 2026-07-13 addendum — LIVE DATA milestone
-
-The single change this file said would flip the system to "useful for
-arbitrage" — live Spices Board data — is **done**, plus several items the
-2026-07-04 assessment listed as unbuilt have since shipped (extraction,
-reconciliation, Layer B, backtest harness, alerting, backend API, scheduler).
-
-What changed on 2026-07-13:
-
-- **Live Spices Board ingestion works.** The site had restructured
-  (large cardamom moved to `daily-price-large.html`, long-format auction
-  archive); the parser now handles both layouts. 10 facts/day flow live.
-- **Full history backfilled: 4,089 real auction records (Nov 2015 → Jul 2026)**
-  via the paginated archive (`scripts/backfill_spices_board.py`,
-  `make backfill`). Synthetic seed data is no longer needed for cardamom.
-- **Kalimati switched to the official kalimatimarket.gov.np page** (Tier-1,
-  Devanagari-numeral parser); the dead community wrapper is now a fallback.
-- **Cross-market momentum bug fixed** in Layer A + Layer C: pooled
-  multi-market series were producing phantom directional calls (latest row's
-  market vs cross-market average). Momentum is now computed per market and
-  aggregated (median deviation / majority vote). Backtest hit-rate unchanged
-  (44.44%, 0 false positives).
-- **Event calendar actually seeds** (23 events) — `seed_events()` existed but
-  was never called by `init_db`.
-- 300 tests passing. Dashboard/backend/alerting all smoke-tested green.
-
-Still requiring operator action (see `himalayan-arb/SETUP.md`):
-`ANTHROPIC_API_KEY` (unlocks LLM extraction + Layer B),
-`AGMARKNET_API_KEY` (unlocks ginger data), AWS SSO (cloud deploy).
-
----
-
-> **One-line answer to "is it done?" (2026-07-04):** No. MVP-Zero (~15% of the full system) is done. The other ~85% is not yet built.
+> **One-line answer to "is it done?":** No. MVP-Zero (~15% of the full system) is done. The other ~85% is not yet built.
 
 ---
 

@@ -117,12 +117,8 @@ class Config(BaseSettings):
 
     # ---------------------------------------------------------------- ingestion
     spices_board_daily_url: str = Field(
-        default="https://www.indianspices.com/marketing/price/domestic/daily-price-large.html",
-        description=(
-            "Spices Board India large-cardamom daily auction price page "
-            "(HTML source). The pre-2026 daily-price.html page no longer "
-            "carries the large-cardamom table."
-        ),
+        default="https://www.indianspices.com/marketing/price/domestic/daily-price.html",
+        description="Spices Board India daily domestic price page (HTML source).",
     )
     agmarknet_base_url: str = Field(
         default="https://api.data.gov.in/resource/9ef84268-d588-465a-a308-a864a43d0070",
@@ -139,16 +135,7 @@ class Config(BaseSettings):
         default="https://kalimati.rate.pipeit.com.np/api/v1/wholesale",
         description=(
             "Kalimati wholesale rate API (adityathebe/kalimati-rate wrapper). "
-            "Fallback source only — the official page below is primary. "
-            "Best-effort: unreachable / 404 responses are logged and treated as empty."
-        ),
-    )
-    kalimati_official_url: str = Field(
-        default="https://kalimatimarket.gov.np/price",
-        description=(
-            "Official Kalimati Fruits & Vegetable Market daily price page "
-            "(Nepali-language HTML, Devanagari numerals). Primary Kalimati "
-            "source; the community wrapper above is the fallback."
+            "Best-effort source: unreachable / 404 responses are logged and treated as empty."
         ),
     )
     http_user_agent: str = Field(

@@ -15,6 +15,7 @@ import pytest
 from shared.config import Config, resolve_aws_region
 from shared.exceptions import ConfigurationError
 
+
 # ---------------------------------------------------------------------------
 # Config defaults
 # ---------------------------------------------------------------------------
@@ -32,7 +33,7 @@ def test_config_loads_defaults(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) 
     assert cfg.anthropic_api_key is None
     assert cfg.agmarknet_api_key is None
     assert cfg.spices_board_daily_url == (
-        "https://www.indianspices.com/marketing/price/domestic/daily-price-large.html"
+        "https://www.indianspices.com/marketing/price/domestic/daily-price.html"
     )
     assert cfg.http_user_agent.startswith("himalayan-arb/")
     assert cfg.http_timeout_seconds == 30
