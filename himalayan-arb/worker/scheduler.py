@@ -53,7 +53,7 @@ FetcherResult = tuple[int, int]  # (inserted, skipped)
 FetcherFn = Callable[["Config"], Awaitable[FetcherResult]]
 
 
-async def _run_spices_board(config: "Config") -> FetcherResult:
+async def _run_spices_board(config: Config) -> FetcherResult:
     """Live Spices Board fetch → parse → persist. Returns (inserted, skipped)."""
     from ingestion.spices_board import fetch_spices_board, parse_spices_board_html
     from ingestion.store import store_facts
@@ -68,7 +68,7 @@ async def _run_spices_board(config: "Config") -> FetcherResult:
         return store_facts(session, facts)
 
 
-async def _run_agmarknet(config: "Config") -> FetcherResult:
+async def _run_agmarknet(config: Config) -> FetcherResult:
     """Live Agmarknet fetch → parse → persist. Raises if key missing."""
     from ingestion.agmarknet import fetch_agmarknet, parse_agmarknet_payload
     from ingestion.store import store_facts
@@ -83,24 +83,25 @@ async def _run_agmarknet(config: "Config") -> FetcherResult:
         return store_facts(session, facts)
 
 
-async def _run_kalimati(config: "Config") -> FetcherResult:
-    """Best-effort Kalimati fetch → parse → persist. Never raises internally."""
-    from ingestion.kalimati import fetch_kalimati, parse_kalimati_payload
+async def _run_kalimati(config: Config) -> FetcherResult:
+    """Best-effort Kalimati fetch → parse → persist. Never raises internally.
+
+    Delegates to :func:`ingestion.kalimati.fetch_and_parse`, which tries the
+    official kalimatimarket.gov.np page first and falls back to the community
+    wrapper API.
+    """
+    from ingestion.kalimati import fetch_and_parse
     from ingestion.store import store_facts
     from shared.db import session_scope
 
-    fetch_dt = datetime.now(UTC)
-    records = await fetch_kalimati(config=config)
-    if not records:
+    facts = await fetch_and_parse(config=config)
+    if not facts:
         return (0, 0)
-    facts = parse_kalimati_payload(
-        records=records, source_url=config.kalimati_api_url, fetch_dt=fetch_dt
-    )
     with session_scope(config=config) as session:
         return store_facts(session, facts)
 
 
-async def _run_kathmandu_post(config: "Config") -> FetcherResult:
+async def _run_kathmandu_post(config: Config) -> FetcherResult:
     """Kathmandu Post fetch → filter → persist articles."""
     from ingestion.kathmandu_post import fetch_kathmandu_post, parse_rss_bytes
     from ingestion.store import store_articles
@@ -161,7 +162,7 @@ class Scheduler:
         no-op to prevent real waits.
     """
 
-    config: "Config"
+    config: Config
     fetchers: dict[str, FetcherFn] = field(default_factory=default_fetchers)
     tick_seconds: float = 60.0
     now_fn: Callable[[], datetime] = field(
@@ -337,7 +338,7 @@ class _ProxySource:
 
 
 def build_scheduler(
-    config: "Config | None" = None,
+    config: Config | None = None,
     fetchers: dict[str, FetcherFn] | None = None,
     tick_seconds: float = 60.0,
 ) -> Scheduler:

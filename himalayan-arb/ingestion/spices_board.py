@@ -104,7 +104,9 @@ def _resolve_config(config: Config | None) -> Config:
 # ---------------------------------------------------------------------------
 
 
-async def fetch_spices_board(config: Config | None = None) -> str:
+async def fetch_spices_board(
+    config: Config | None = None, url: str | None = None
+) -> str:
     """Fetch the Spices Board India daily cardamom price page.
 
     Returns the raw HTML body as a string. Rate-limit-polite:
@@ -120,6 +122,10 @@ async def fetch_spices_board(config: Config | None = None) -> str:
     config:
         Optional :class:`shared.config.Config` override. If ``None`` a fresh
         :class:`~shared.config.Config` is instantiated (reads env / .env).
+    url:
+        Optional URL override (e.g. an archive pagination URL like
+        ``...daily-price-large.html?page=3``). Defaults to
+        ``config.spices_board_daily_url``.
 
     Raises
     ------
@@ -128,7 +134,8 @@ async def fetch_spices_board(config: Config | None = None) -> str:
         not retryable — indicates a URL/UA/auth problem to fix in config).
     """
     cfg = _resolve_config(config)
-    url: str = cfg.spices_board_daily_url
+    if url is None:
+        url = cfg.spices_board_daily_url
     ua: str = cfg.http_user_agent
     timeout: float = float(cfg.http_timeout_seconds)
     max_retries: int = int(cfg.http_max_retries)
@@ -231,6 +238,11 @@ async def fetch_spices_board(config: Config | None = None) -> str:
 
 # Header keywords used to identify the target table (case-insensitive substring).
 _LARGE_CARDAMOM_KEYWORDS = ("large cardamom", "cardamom (large)")
+
+# Marker text identifying the post-2026 "Auction Price Archive" long-format
+# table on daily-price-large.html (one row per Sno/date/market/type/price).
+_AUCTION_ARCHIVE_MARKER = "daily auction price of large cardamom"
+_AUCTION_HEADER_TOKENS = ("date of auction", "price")
 _BADADANA_KEYWORDS = ("bada dana", "badadana", "large")
 _CHOTADANA_KEYWORDS = ("chota dana", "chotadana", "small")
 
@@ -320,6 +332,124 @@ def _extract_page_date(soup: BeautifulSoup) -> tuple[date | None, str | None]:
     return None, "page date not found; used fetch_datetime.date() as fallback"
 
 
+def _parse_row_date(raw: str) -> date | None:
+    """Parse a per-row auction date cell (e.g. ``09-Jul-2026``) or ``None``."""
+    text = raw.strip()
+    if not text:
+        return None
+    for fmt in _DATE_FORMATS:
+        try:
+            return datetime.strptime(text, fmt).date()
+        except ValueError:
+            continue
+    return None
+
+
+def _find_auction_archive_table(soup: BeautifulSoup) -> Tag | None:
+    """Locate the long-format Auction Price Archive table (post-2026 layout).
+
+    The Spices Board split cardamom prices onto ``daily-price-large.html``,
+    which renders a single table titled "Daily Auction Price of Large
+    Cardamom" with columns Sno | Date of Auction | Market | Type | Price.
+    """
+    for table in soup.find_all("table"):
+        text = table.get_text(" ", strip=True).lower()
+        if _AUCTION_ARCHIVE_MARKER in text:
+            return table
+        if all(tok in text for tok in _AUCTION_HEADER_TOKENS):
+            heading = table.find_previous(["h1", "h2", "h3"])
+            if heading and "large cardamom" in heading.get_text(strip=True).lower():
+                return table
+    return None
+
+
+def _parse_auction_archive_rows(
+    table: Tag,
+    source_url: str,
+    fetch_dt: datetime,
+) -> list[ScrapedPriceFact]:
+    """Parse long-format archive rows into facts (one fact per table row).
+
+    Data rows are identified positionally: >= 5 cells with an integer serial
+    number in the first cell.  Header/title rows fail that test and are
+    skipped without warnings; genuinely malformed data rows (bad date, bad
+    price, unknown grade) are skipped WITH a warning so QA can follow up.
+    """
+    facts: list[ScrapedPriceFact] = []
+    rows = table.find_all("tr")
+
+    for row_index, row in enumerate(rows):
+        cells = row.find_all("td")
+        if len(cells) < 5:
+            continue
+        sno_raw = cells[0].get_text(strip=True)
+        if not sno_raw.isdigit():
+            continue  # title or header row rendered as <td>
+
+        event_date = _parse_row_date(cells[1].get_text(strip=True))
+        if event_date is None:
+            _emit_skip_warning(
+                reason="unparseable auction date",
+                raw=cells[1].get_text(strip=True),
+                row_index=row_index,
+                source_url=source_url,
+            )
+            continue
+
+        market_raw = cells[2].get_text(strip=True)
+        if not market_raw:
+            _emit_skip_warning(
+                reason="empty market name",
+                raw="",
+                row_index=row_index,
+                source_url=source_url,
+            )
+            continue
+        market_slug = _classify_market(market_raw)
+        market_note: str | None = None
+        if market_slug not in _KNOWN_MARKETS:
+            market_note = f"non-canonical market slug (raw={market_raw!r})"
+
+        grade, grade_note = _classify_grade(cells[3].get_text(strip=True))
+
+        price = _parse_price(cells[4].get_text(strip=True))
+        if price is None:
+            _emit_skip_warning(
+                reason="non-numeric or empty price cell",
+                raw=cells[4].get_text(strip=True),
+                row_index=row_index,
+                market=market_slug,
+                grade=grade,
+                source_url=source_url,
+            )
+            continue
+
+        note_parts = [f"parsed from auction archive row {row_index}"]
+        if grade_note:
+            note_parts.append(grade_note)
+        if market_note:
+            note_parts.append(market_note)
+
+        facts.append(
+            ScrapedPriceFact(
+                commodity=COMMODITY_SLUG,
+                grade=grade,
+                form=None,
+                value_numeric=price,
+                unit=PRICE_UNIT,
+                location=market_slug,
+                event_date=event_date,
+                fetch_datetime=fetch_dt,
+                source_url=source_url,
+                source_tier=SOURCE_TIER,
+                confidence="high",
+                extraction_note="; ".join(note_parts),
+            )
+        )
+
+    return facts
+
+
 def _find_large_cardamom_table(soup: BeautifulSoup) -> Tag | None:
     """Locate the Large Cardamom table.
 
@@ -394,6 +524,20 @@ def parse_spices_board_html(
         fetch_dt = fetch_dt.replace(tzinfo=UTC)
 
     soup = BeautifulSoup(html, "lxml")
+
+    # Post-2026 site layout: long-format Auction Price Archive on
+    # daily-price-large.html.  Try it first; fall back to the legacy
+    # wide-format (Market | Bada Dana | Chota Dana) table.
+    archive_table = _find_auction_archive_table(soup)
+    if archive_table is not None:
+        facts = _parse_auction_archive_rows(archive_table, source_url, fetch_dt)
+        _log.info(
+            "spices_board.parse_complete",
+            source_url=source_url,
+            facts_emitted=len(facts),
+            layout="auction_archive",
+        )
+        return facts
 
     table = _find_large_cardamom_table(soup)
     if table is None:

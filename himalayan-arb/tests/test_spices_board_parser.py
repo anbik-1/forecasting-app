@@ -57,8 +57,112 @@ def parsed_facts(sample_html: str) -> list[ScrapedPriceFact]:
     )
 
 
+ARCHIVE_FIXTURE_URL = (
+    "https://www.indianspices.com/marketing/price/domestic/daily-price-large.html"
+)
+
+
+@pytest.fixture
+def archive_html(repo_root: Path) -> str:
+    """Load the real-site auction-archive fixture (captured 2026-07-13)."""
+    path = repo_root / "tests" / "fixtures" / "spices_board_auction_archive.html"
+    return path.read_text(encoding="utf-8")
+
+
+@pytest.fixture
+def archive_facts(archive_html: str) -> list[ScrapedPriceFact]:
+    return parse_spices_board_html(
+        archive_html, source_url=ARCHIVE_FIXTURE_URL, fetch_dt=FIXTURE_FETCH_DT
+    )
+
+
 # ===========================================================================
-# Parser tests
+# Parser tests — post-2026 auction-archive (long) format
+# ===========================================================================
+
+
+class TestParseAuctionArchive:
+    def test_extracts_all_data_rows(
+        self, archive_facts: list[ScrapedPriceFact]
+    ) -> None:
+        """Page 1 of the archive shows 10 result rows."""
+        assert len(archive_facts) == 10
+
+    def test_per_row_event_dates(self, archive_facts: list[ScrapedPriceFact]) -> None:
+        """Archive rows carry their own auction date, not a single page date."""
+        dates = {f.event_date.isoformat() for f in archive_facts}
+        assert "2026-07-09" in dates
+        assert "2026-07-02" in dates
+        assert len(dates) >= 2
+
+    def test_grades_and_markets_classified(
+        self, archive_facts: list[ScrapedPriceFact]
+    ) -> None:
+        assert {f.grade for f in archive_facts} == {"badadana", "chotadana"}
+        assert {f.location for f in archive_facts} <= {
+            "siliguri",
+            "gangtok",
+            "singtam",
+        }
+
+    def test_known_price_values(self, archive_facts: list[ScrapedPriceFact]) -> None:
+        """Spot-check against values visible in the captured fixture."""
+        siliguri_bada = [
+            f
+            for f in archive_facts
+            if f.location == "siliguri"
+            and f.grade == "badadana"
+            and f.event_date.isoformat() == "2026-07-09"
+        ]
+        assert len(siliguri_bada) == 1
+        assert siliguri_bada[0].value_numeric == 1867.00
+        assert siliguri_bada[0].unit == PRICE_UNIT
+        assert siliguri_bada[0].source_tier == SOURCE_TIER
+        assert siliguri_bada[0].commodity == COMMODITY_SLUG
+
+    def test_minimal_archive_table_without_marker_row(self) -> None:
+        """Detection falls back to the header-token + heading heuristic."""
+        html = """
+        <html><body>
+        <h2>Auction Price Archive - Spice Name: Large Cardamom</h2>
+        <table>
+          <tr><td><strong>Sno</strong></td><td><strong>Date of Auction</strong></td>
+              <td><strong>Market</strong></td><td><strong>Type</strong></td>
+              <td><strong>Price (Rs./Kg)</strong></td></tr>
+          <tr><td>1</td><td>11-Jul-2026</td><td>Siliguri</td>
+              <td>Badadana</td><td>1900.00</td></tr>
+        </table>
+        </body></html>
+        """
+        facts = parse_spices_board_html(
+            html, source_url=ARCHIVE_FIXTURE_URL, fetch_dt=FIXTURE_FETCH_DT
+        )
+        assert len(facts) == 1
+        assert facts[0].event_date.isoformat() == "2026-07-11"
+        assert facts[0].value_numeric == 1900.0
+
+    def test_malformed_rows_skipped_not_fatal(self) -> None:
+        """Bad dates / prices skip the row; parse still succeeds."""
+        html = """
+        <html><body>
+        <table>
+          <tr><td colspan="5">Daily Auction Price of Large Cardamom</td></tr>
+          <tr><td>1</td><td>notadate</td><td>Siliguri</td><td>Badadana</td><td>1900</td></tr>
+          <tr><td>2</td><td>11-Jul-2026</td><td>Siliguri</td><td>Badadana</td><td>--</td></tr>
+          <tr><td>3</td><td>11-Jul-2026</td><td>Gangtok</td><td>Chotadana</td><td>1400.50</td></tr>
+        </table>
+        </body></html>
+        """
+        facts = parse_spices_board_html(
+            html, source_url=ARCHIVE_FIXTURE_URL, fetch_dt=FIXTURE_FETCH_DT
+        )
+        assert len(facts) == 1
+        assert facts[0].grade == "chotadana"
+        assert facts[0].value_numeric == 1400.50
+
+
+# ===========================================================================
+# Parser tests — legacy wide format
 # ===========================================================================
 
 

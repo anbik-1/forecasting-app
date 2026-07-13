@@ -20,6 +20,7 @@ order and short-circuits on ``RULE_SPARSE_DATA``.
 from __future__ import annotations
 
 import math
+import statistics
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
@@ -314,15 +315,57 @@ def run_layer_a(
             days_since_latest_tier1_fact=age_days,
         )
 
-    # ---- 2. Prices, MAs -------------------------------------------------- #
-    prices = filtered["value_numeric"].astype(float).reset_index(drop=True)
-    latest_price = float(prices.iloc[-1])
-    ma7 = _moving_average(prices, 7)
-    ma14 = _moving_average(prices, 14)
+    # ---- 2. Prices, MAs (per market, aggregated by median) --------------- #
+    # Markets trade at persistently different levels (Siliguri runs ~25%
+    # above Singtam), so latest-vs-MA is only meaningful within one market.
+    # We compute the momentum deviation per market and take the median; the
+    # reported latest/MA fields are cross-market medians for the narrative.
+    if "location" in filtered.columns:
+        groups = [
+            g for _, g in filtered.groupby(filtered["location"].fillna(""), sort=False)
+        ]
+    else:
+        groups = [filtered]
+
+    per_latest: list[float] = []
+    per_ma7: list[float] = []
+    per_ma14: list[float] = []
+    devs_7d: list[float] = []
+    devs_14d: list[float] = []
+    for group in groups:
+        prices = (
+            group.sort_values("event_date")["value_numeric"]
+            .astype(float)
+            .reset_index(drop=True)
+        )
+        if not len(prices):
+            continue
+        loc_latest = float(prices.iloc[-1])
+        loc_ma7 = _moving_average(prices, 7)
+        loc_ma14 = _moving_average(prices, 14)
+        per_latest.append(loc_latest)
+        per_ma7.append(loc_ma7)
+        per_ma14.append(loc_ma14)
+        if not math.isnan(loc_ma7) and loc_ma7 != 0.0:
+            devs_7d.append((loc_latest - loc_ma7) / loc_ma7)
+        if not math.isnan(loc_ma14) and loc_ma14 != 0.0:
+            devs_14d.append((loc_latest - loc_ma14) / loc_ma14)
+
+    def _median(values: list[float]) -> float:
+        clean = [v for v in values if not math.isnan(v)]
+        return statistics.median(clean) if clean else float("nan")
+
+    latest_price = _median(per_latest)
+    ma7 = _median(per_ma7)
+    ma14 = _median(per_ma14)
+    dev_7d_median = _median(devs_7d)
+    dev_14d_median = _median(devs_14d)
 
     # ---- 3. Momentum rules ----------------------------------------------- #
-    signal_7d, dev_7d = rule_momentum_7d(latest_price, ma7)
-    signal_14d, dev_14d = rule_momentum_14d(latest_price, ma14)
+    # Feeding (1 + dev, 1.0) reuses the band thresholds inside the rule
+    # functions verbatim while signalling off the median per-market deviation.
+    signal_7d, dev_7d = rule_momentum_7d(1.0 + dev_7d_median, 1.0)
+    signal_14d, dev_14d = rule_momentum_14d(1.0 + dev_14d_median, 1.0)
     rules_fired.append(f"RULE_MOMENTUM_7D:{signal_7d}")
     rules_fired.append(f"RULE_MOMENTUM_14D:{signal_14d}")
     direction: Direction = _reconcile_momentum(signal_7d, signal_14d)
@@ -344,8 +387,10 @@ def run_layer_a(
     tier_conf, base_score = rule_tier_weighted_confidence(fact_tiers)
     rules_fired.append(f"RULE_TIER_WEIGHTED_CONFIDENCE:{tier_conf}")
 
-    price_vs_ma7 = (latest_price / ma7) if ma7 and not math.isnan(ma7) else float("nan")
-    price_vs_ma14 = (latest_price / ma14) if ma14 and not math.isnan(ma14) else float("nan")
+    # Ratio forms of the median per-market deviations (NOT median-latest over
+    # median-MA, which could mix markets again).
+    price_vs_ma7 = 1.0 + dev_7d if not math.isnan(dev_7d) else float("nan")
+    price_vs_ma14 = 1.0 + dev_14d if not math.isnan(dev_14d) else float("nan")
 
     return LayerAOutput(
         rules_fired=rules_fired,
