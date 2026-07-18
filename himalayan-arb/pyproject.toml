@@ -26,9 +26,12 @@ dependencies = [
     "streamlit==1.42.0",
     "python-dotenv==1.0.1",
     "structlog==25.2.0",
-    "pydantic==2.10.4",
-    "pydantic-settings==2.7.1",
-    "boto3==1.36.16",
+    # Relaxed from exact pins to ``>=`` because langchain-aws (below) requires
+    # newer pydantic/boto3; the current env ships pydantic 2.13.x / boto3 1.43.x
+    # and the full test suite is green against them.
+    "pydantic>=2.10.4",
+    "pydantic-settings>=2.7.1",
+    "boto3>=1.36.16",
     # Ingestion — RSS feed parsing (Kathmandu Post, future Tier-2 feeds).
     "feedparser==6.0.11",
     # U5 backend + calendar deps.
@@ -45,6 +48,9 @@ dependencies = [
     "langgraph>=0.6.11",
     "langchain-anthropic>=0.3.3",
     "langchain-core>=0.3.31",
+    # Bedrock backend (non-Claude models via the Converse API, e.g. Mistral
+    # Large 3). Only imported by RealBedrockClient; boto3 (above) is the transport.
+    "langchain-aws>=0.2",
 ]
 
 [project.optional-dependencies]

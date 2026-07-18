@@ -43,6 +43,13 @@ MODEL_PRICING: Final[dict[str, dict[str, Decimal]]] = {
         "prompt_per_1k": Decimal("0.003"),
         "completion_per_1k": Decimal("0.015"),
     },
+    # AWS Bedrock — Mistral Large 3 (non-Claude backend, RealBedrockClient).
+    # Operator-confirmed 2026-07-18: $0.50 / 1M input, $1.50 / 1M output
+    # → $0.0005 / 1k input, $0.0015 / 1k output.
+    "mistral-large-3": {
+        "prompt_per_1k": Decimal("0.0005"),
+        "completion_per_1k": Decimal("0.0015"),
+    },
     # Offline mock: zero cost, still registered so callers never miss it.
     "mock-claude-sonnet-4-6": {
         "prompt_per_1k": Decimal("0.000"),

@@ -48,7 +48,7 @@ See ``SETUP.md`` for step-by-step registration of the deferred keys.
 from __future__ import annotations
 
 import os
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -97,11 +97,70 @@ class Config(BaseSettings):
         ),
     )
     anthropic_model: str = Field(
-        default="claude-sonnet-4-6-latest",
+        default="claude-sonnet-4-6",
         description=(
             "Model identifier passed to langchain-anthropic ChatAnthropic. "
             "MUST be a valid Anthropic model slug. Never hardcode this outside "
-            "shared.config — read it from Config everywhere."
+            "shared.config — read it from Config everywhere. (Was "
+            "'claude-sonnet-4-6-latest' — an invalid slug the API rejects; the "
+            "'-latest' suffix is a Bedrock/Vertex alias convention, not an "
+            "Anthropic-API model id.)"
+        ),
+    )
+
+    # ------------------------------------------------------ LLM provider (Bedrock)
+    # The extraction agent (Unit 4) and Layer B reasoning (Unit 6) talk to an
+    # LLM through shared.llm_client.get_llm_client(). ``llm_provider`` selects
+    # the backend; default 'anthropic' preserves the historical direct-API path.
+    # Set 'bedrock' to route through AWS Bedrock's Converse API instead (used
+    # when there is no Anthropic model access on Bedrock, so a non-Claude model
+    # such as Mistral Large 3 is invoked via an application inference profile).
+    llm_provider: Literal["anthropic", "bedrock"] = Field(
+        default="anthropic",
+        description=(
+            "LLM backend selector: 'anthropic' (direct Claude API) or 'bedrock' "
+            "(AWS Bedrock Converse API). Env: LLM_PROVIDER."
+        ),
+    )
+    bedrock_model_id: str | None = Field(
+        default=None,
+        description=(
+            "Bedrock model id OR application-inference-profile ARN passed to "
+            "langchain-aws ChatBedrockConverse (e.g. an "
+            "'arn:aws:bedrock:<region>:<acct>:application-inference-profile/...' "
+            "for Mistral Large 3). Required when llm_provider='bedrock'. "
+            "Env: BEDROCK_MODEL_ID. AWS region is resolved dynamically via "
+            "resolve_aws_region() (D-14), never hardcoded here."
+        ),
+    )
+    bedrock_model_label: str = Field(
+        default="mistral-large-3",
+        description=(
+            "Short human-readable slug recorded in llm_calls.model and used for "
+            "pricing lookup in shared.costs.MODEL_PRICING (the inference-profile "
+            "ARN is too long/brittle to key on). Env: BEDROCK_MODEL_LABEL."
+        ),
+    )
+    bedrock_provider: str | None = Field(
+        default=None,
+        description=(
+            "Bedrock model provider/family (e.g. 'mistral', 'meta', 'amazon', "
+            "'cohere'). REQUIRED when bedrock_model_id is an inference-profile "
+            "ARN — ChatBedrockConverse cannot infer the family from an ARN. "
+            "Leave unset only when bedrock_model_id is a bare foundation-model "
+            "id that already encodes the provider. Env: BEDROCK_PROVIDER."
+        ),
+    )
+    bedrock_structured_output_method: Literal[
+        "tool_calling", "json_schema", "json_mode"
+    ] = Field(
+        default="tool_calling",
+        description=(
+            "How RealBedrockClient forces schema-conforming output. "
+            "'tool_calling' (Converse toolConfig — the default, works for "
+            "Mistral Large 3 and other tool-use-capable models); fall back to "
+            "'json_schema' or 'json_mode' for models with weaker tool support. "
+            "Env: BEDROCK_STRUCTURED_OUTPUT_METHOD."
         ),
     )
     # TODO(config): Populate AGMARKNET_API_KEY when we reach Unit 3 expansion.

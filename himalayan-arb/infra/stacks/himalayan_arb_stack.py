@@ -460,6 +460,14 @@ class HimalayanArbStack(Stack):
 
         # Optional Bedrock invoke.  Left un-scoped to individual model ARNs
         # by design — the operator opts in explicitly with the context flag.
+        #
+        # Covers three resource types, because invoking a model through an
+        # *application inference profile* (how the non-Claude backend, e.g.
+        # Mistral Large 3, is reached) requires InvokeModel on BOTH the profile
+        # ARN and the underlying foundation-model ARNs it routes to — and those
+        # can be cross-region, hence the ``*`` region on foundation-model /
+        # inference-profile.  GetInferenceProfile lets the client resolve the
+        # profile's routing.
         if bedrock_enabled:
             task_role.add_to_policy(
                 iam.PolicyStatement(
@@ -467,10 +475,14 @@ class HimalayanArbStack(Stack):
                     actions=[
                         "bedrock:InvokeModel",
                         "bedrock:InvokeModelWithResponseStream",
+                        "bedrock:GetInferenceProfile",
                     ],
                     resources=[
-                        f"arn:{Aws.PARTITION}:bedrock:{Aws.REGION}::"
-                        f"foundation-model/*"
+                        f"arn:{Aws.PARTITION}:bedrock:*::foundation-model/*",
+                        f"arn:{Aws.PARTITION}:bedrock:{Aws.REGION}:"
+                        f"{Aws.ACCOUNT_ID}:application-inference-profile/*",
+                        f"arn:{Aws.PARTITION}:bedrock:*:"
+                        f"{Aws.ACCOUNT_ID}:inference-profile/*",
                     ],
                 )
             )

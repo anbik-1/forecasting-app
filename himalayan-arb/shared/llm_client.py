@@ -29,6 +29,8 @@ from typing import Any, Protocol, TypeVar, runtime_checkable
 
 from pydantic import BaseModel, SecretStr
 
+from shared.costs import compute_call_cost
+from shared.exceptions import ConfigurationError
 from shared.logging import get_correlation_id, get_logger
 
 _log = get_logger(__name__)
@@ -351,7 +353,7 @@ class RealAnthropicClient:
     def __init__(
         self,
         api_key: SecretStr,
-        model: str = "claude-sonnet-4-6-latest",
+        model: str = "claude-sonnet-4-6",
         *,
         session_factory: SessionFactory | None = None,
         temperature: float = 0.0,
@@ -443,6 +445,158 @@ class RealAnthropicClient:
 
 
 # ---------------------------------------------------------------------------
+# RealBedrockClient — thin wrapper around langchain-aws (Converse API)
+# ---------------------------------------------------------------------------
+
+
+class RealBedrockClient:
+    """Production LLM client backed by ``langchain-aws`` (AWS Bedrock Converse).
+
+    Used when the operator has no Anthropic model access on Bedrock and points
+    the app at a non-Claude model (e.g. Mistral Large 3) via an application
+    inference profile.  Mirrors :class:`RealAnthropicClient` on purpose so the
+    callers (extraction agent, Layer B) see an identical :class:`LLMClient`.
+
+    Differences from the Anthropic client:
+
+    * ``model_id`` is a Bedrock model id *or* an application-inference-profile
+      ARN; the AWS region is passed explicitly (resolved via
+      :func:`shared.config.resolve_aws_region`, never hardcoded).
+    * No Anthropic ``cache_control`` kwarg on the system message (that is an
+      Anthropic-only prompt-caching contract).
+    * ``model_name`` is a short label (``bedrock_model_label``) rather than the
+      ARN, so ``llm_calls.model`` and pricing lookups stay readable.
+    * Token usage **is** captured from the Converse response and cost computed
+      via :func:`shared.costs.compute_call_cost` (the Anthropic client currently
+      records zeros).
+    """
+
+    def __init__(
+        self,
+        model_id: str,
+        *,
+        region: str,
+        model_label: str = "mistral-large-3",
+        provider: str | None = None,
+        structured_output_method: str = "tool_calling",
+        session_factory: SessionFactory | None = None,
+        temperature: float = 0.0,
+        max_tokens: int = 4096,
+    ) -> None:
+        self._model_id = model_id
+        self.model_name = model_label
+        self._region = region
+        self._provider = provider
+        self._structured_output_method = structured_output_method
+        self.session_factory = session_factory
+        self.temperature = temperature
+        self.max_tokens = max_tokens
+        # ChatBedrockConverse structured-output handles are memoised per schema.
+        self._structured_cache: dict[type[BaseModel], Any] = {}
+
+    def _get_structured_llm(self, output_schema: type[BaseModel]) -> Any:  # noqa: ANN401
+        cached = self._structured_cache.get(output_schema)
+        if cached is not None:
+            return cached
+        # Deferred import — langchain-aws is only required when the Bedrock
+        # client is actually used.
+        from langchain_aws import ChatBedrockConverse  # noqa: WPS433
+
+        converse_kwargs: dict[str, Any] = {
+            "model_id": self._model_id,
+            "region_name": self._region,
+            "temperature": self.temperature,
+            "max_tokens": self.max_tokens,
+        }
+        # ChatBedrockConverse cannot infer the model family from an inference-
+        # profile ARN — the provider must be passed explicitly in that case.
+        if self._provider:
+            converse_kwargs["provider"] = self._provider
+        llm = ChatBedrockConverse(**converse_kwargs)
+        # ``include_raw=True`` returns {"raw": AIMessage, "parsed": <schema>,
+        # "parsing_error": ...} so we can read Converse token usage off the raw
+        # message.  Only pass ``method`` for the non-default json_* strategies;
+        # the default tool-calling path lets langchain-aws pick its own literal
+        # (avoids a version-specific "tool_calling" vs "function_calling" clash).
+        kwargs: dict[str, Any] = {"include_raw": True}
+        if self._structured_output_method in ("json_schema", "json_mode"):
+            kwargs["method"] = self._structured_output_method
+        structured = llm.with_structured_output(output_schema, **kwargs)
+        self._structured_cache[output_schema] = structured
+        return structured
+
+    async def complete_structured(
+        self,
+        system: str,
+        user: str,
+        output_schema: type[TModel],
+        *,
+        purpose: str | None = None,
+    ) -> TModel:
+        from langchain_core.messages import HumanMessage, SystemMessage  # noqa: WPS433
+
+        prompt_hash = hash_prompt(system, user)
+        start = time.perf_counter()
+        error_message: str | None = None
+        success = True
+        prompt_tokens = 0
+        completion_tokens = 0
+        cost_usd = 0.0
+        try:
+            structured = self._get_structured_llm(output_schema)
+            system_message = SystemMessage(content=system)
+            user_message = HumanMessage(content=user)
+            envelope = await structured.ainvoke([system_message, user_message])
+            # include_raw=True → dict envelope. Be defensive in case a future
+            # langchain-aws returns the parsed model directly.
+            if isinstance(envelope, dict):
+                parsed = envelope.get("parsed")
+                raw = envelope.get("raw")
+                if parsed is None:
+                    parse_err = envelope.get("parsing_error")
+                    raise ValueError(
+                        "Bedrock structured output did not parse into "
+                        f"{output_schema.__name__}: {parse_err!r}"
+                    )
+                # Capture token usage from the raw Converse response.
+                usage = getattr(raw, "usage_metadata", None) or {}
+                prompt_tokens = int(usage.get("input_tokens", 0) or 0)
+                completion_tokens = int(usage.get("output_tokens", 0) or 0)
+                cost_usd = float(
+                    compute_call_cost(prompt_tokens, completion_tokens, self.model_name)
+                )
+                result_model = parsed
+            else:
+                result_model = envelope
+            if not isinstance(result_model, output_schema):
+                result_model = output_schema.model_validate(
+                    result_model
+                    if isinstance(result_model, dict)
+                    else getattr(result_model, "model_dump", lambda: result_model)()
+                )
+            return result_model  # type: ignore[return-value]
+        except Exception as exc:
+            success = False
+            error_message = repr(exc)[:500]
+            raise
+        finally:
+            latency_ms = int((time.perf_counter() - start) * 1000)
+            _persist_llm_call(
+                self.session_factory,
+                model=self.model_name,
+                prompt_hash=prompt_hash,
+                prompt_tokens=prompt_tokens,
+                completion_tokens=completion_tokens,
+                cost_usd=cost_usd,
+                latency_ms=latency_ms,
+                success=success,
+                error_message=error_message,
+                purpose=purpose,
+                correlation_id=get_correlation_id(),
+            )
+
+
+# ---------------------------------------------------------------------------
 # Factory
 # ---------------------------------------------------------------------------
 
@@ -454,6 +608,8 @@ def get_llm_client(
 ) -> LLMClient:
     """Return the appropriate :class:`LLMClient` for the current config.
 
+    * ``config.llm_provider == "bedrock"`` → :class:`RealBedrockClient`
+      (requires ``config.bedrock_model_id``; region resolved via D-14).
     * ``config.anthropic_api_key is None`` → :class:`MockAnthropicClient`.
     * ``config.anthropic_api_key is set``   → :class:`RealAnthropicClient`.
 
@@ -461,8 +617,40 @@ def get_llm_client(
     Typically constructed as ``functools.partial(session_scope, config=config)``
     by the caller.
     """
+    provider = getattr(config, "llm_provider", "anthropic")
+    if provider == "bedrock":
+        model_id = getattr(config, "bedrock_model_id", None)
+        if not model_id:
+            raise ConfigurationError(
+                "llm_provider='bedrock' but bedrock_model_id is not set — "
+                "set BEDROCK_MODEL_ID to the model id or inference-profile ARN."
+            )
+        # Lazy import to avoid any chance of an import cycle (config imports
+        # nothing from this module, but keep it defensive).
+        from shared.config import resolve_aws_region  # noqa: WPS433
+
+        region = resolve_aws_region()
+        label = getattr(config, "bedrock_model_label", "mistral-large-3")
+        provider = getattr(config, "bedrock_provider", None)
+        method = getattr(config, "bedrock_structured_output_method", "tool_calling")
+        _log.info(
+            "llm_client.selected",
+            impl="RealBedrockClient",
+            model=label,
+            provider=provider,
+            region=region,
+        )
+        return RealBedrockClient(
+            model_id=model_id,
+            region=region,
+            model_label=label,
+            provider=provider,
+            structured_output_method=method,
+            session_factory=session_factory,
+        )
+
     api_key = getattr(config, "anthropic_api_key", None)
-    model = getattr(config, "anthropic_model", "claude-sonnet-4-6-latest")
+    model = getattr(config, "anthropic_model", "claude-sonnet-4-6")
     if api_key is None:
         _log.info(
             "llm_client.selected",
@@ -485,6 +673,7 @@ __all__ = [
     "LLMClient",
     "MockAnthropicClient",
     "RealAnthropicClient",
+    "RealBedrockClient",
     "get_llm_client",
     "hash_prompt",
 ]

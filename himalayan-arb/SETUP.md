@@ -110,6 +110,37 @@ Registration steps:
 Until Unit 4 ships, the app does not import the Anthropic SDK — you can
 happily leave this blank through MVP-Zero.
 
+### Alternative: AWS Bedrock (non-Claude model, e.g. Mistral Large 3)
+
+If you have **no Anthropic model access on Bedrock** but do have other Bedrock
+models, run the LLM features against Bedrock's Converse API instead. No
+`ANTHROPIC_API_KEY` is needed — you authenticate with your normal AWS
+credentials (SSO or env vars).
+
+1. In the Bedrock console, enable **model access** for your chosen model and
+   create an **application inference profile** for it. Copy its ARN, e.g.
+   `arn:aws:bedrock:us-east-1:<acct>:application-inference-profile/xxxx`.
+2. Add to `.env`:
+
+   ```env
+   LLM_PROVIDER=bedrock
+   BEDROCK_MODEL_ID=arn:aws:bedrock:us-east-1:<acct>:application-inference-profile/xxxx
+   # REQUIRED when BEDROCK_MODEL_ID is an inference-profile ARN — the model
+   # family cannot be inferred from an ARN (e.g. 'mistral', 'meta', 'amazon'):
+   BEDROCK_PROVIDER=mistral
+   # Optional overrides (defaults shown):
+   # BEDROCK_MODEL_LABEL=mistral-large-3
+   # BEDROCK_STRUCTURED_OUTPUT_METHOD=tool_calling   # or json_schema / json_mode
+   ```
+
+3. Ensure AWS credentials + region are active (`aws sts get-caller-identity`).
+   The region is resolved dynamically per D-14 — no `AWS_REGION` hardcoding.
+
+Routing is handled by `shared.llm_client.RealBedrockClient` (langchain-aws
+`ChatBedrockConverse`); the extraction agent and Layer B are unchanged. For a
+deployed stack, synth with `-c bedrock_enabled=true` so the Fargate task role
+gets `bedrock:InvokeModel*` on the inference-profile + foundation-model ARNs.
+
 ---
 
 ## Required at Unit 1 (AWS Deploy, Sprint 6+)
