@@ -4,6 +4,40 @@ A running log of notable changes made with Claude Code. Newest entries on top.
 
 ---
 
+## 2026-07-19 — Deployed to AWS: the app is LIVE and functional 🎉
+
+Ran the full deploy (account 342996267729, us-east-1, stage=dev, profile
+`claude-genese`). Bootstrapped CDK, deployed the stack, built+pushed 3 images,
+scaled services up, loaded the DB, smoke-tested.
+
+**Live now:**
+- ALB: `http://himalayan-dev-alb-400928921.us-east-1.elb.amazonaws.com`
+  — backend `/health` = 200, `/events` returns seeded DB data, dashboard `/dashboard` = 200.
+- Aurora PostgreSQL 16.8 (schema via create_all + seeded: 10 grade types, 4 sources,
+  23 calendar events; alembic stamped heads).
+- 2 Fargate services healthy (backend + dashboard); worker on EventBridge schedules.
+- Bedrock (Mistral Large 3) env wired into the task defs; IAM granted.
+
+**3 real infra bugs found + fixed live (not caught by synth/tests):**
+1. SG rule descriptions used Unicode `→`/`—` → EC2 rejects them ("Invalid rule
+   description"). Changed to ASCII (himalayan_arb_stack.py).
+2. Aurora engine pinned to `VER_16_4` — retired in us-east-1. Switched to
+   `.of("16.8","16")`.
+3. Migration tree has **multiple alembic heads** (a branch) → `upgrade head`
+   ambiguous. Bootstrapped the fresh DB via `init_db` (create_all + seed) + `alembic
+   stamp heads`; fixed `worker --task migrate` to use `upgrade heads` (plural).
+
+**Deploy method (deterministic, no chicken-and-egg):** bootstrap → deploy at
+`service_desired_count=0` (creates everything incl. empty ECR, no image pull) →
+push images → redeploy at 1 → one-off ECS `run-task` for DB setup → smoke test.
+
+**Known follow-ups:** the multi-head alembic tree should get a proper merge revision;
+populate the external-keys Secrets Manager secret if enabling Anthropic/alerts.
+Standing cost now live (~$150-180/mo). To tear down: `cdk destroy` (or delete the
+`HimalayanArb-dev` CloudFormation stack).
+
+---
+
 ## 2026-07-18 — AWS deploy readiness: fix blockers so the stack is functional
 
 **Why:** Preparing a real `cdk deploy`. A stack map found the deployed app would

@@ -143,7 +143,9 @@ def _dispatch_migrate(_: argparse.Namespace) -> int:
 
     ini_path = Path(__file__).resolve().parent.parent / "migrations" / "alembic.ini"
     _log.info("worker.migrate.alembic_upgrade ini=%s", ini_path)
-    command.upgrade(AlembicConfig(str(ini_path)), "head")
+    # "heads" (plural): the migration tree currently has multiple heads (a
+    # branch), so the singular "head" is ambiguous and errors.
+    command.upgrade(AlembicConfig(str(ini_path)), "heads")
 
     # Seed reference data + event calendar. init_db is idempotent; its
     # create_all is a no-op against the just-migrated schema.

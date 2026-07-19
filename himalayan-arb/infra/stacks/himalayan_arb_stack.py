@@ -310,7 +310,9 @@ class HimalayanArbStack(Stack):
             self,
             f"{prefix}RdsCluster",
             engine=rds.DatabaseClusterEngine.aurora_postgres(
-                version=rds.AuroraPostgresEngineVersion.VER_16_4
+                # 16.4 was retired in us-east-1; use a currently-available 16.x.
+                # ``.of()`` avoids depending on the CDK enum having this minor.
+                version=rds.AuroraPostgresEngineVersion.of("16.8", "16")
             ),
             credentials=rds_credentials,
             default_database_name="himalayan",
@@ -527,7 +529,7 @@ class HimalayanArbStack(Stack):
         db_security_group.add_ingress_rule(
             peer=fargate_sg,
             connection=ec2.Port.tcp(5432),
-            description="Fargate → Aurora Postgres",
+            description="Fargate to Aurora Postgres",
         )
 
         # -----------------------------------------------------------------
@@ -813,13 +815,13 @@ class HimalayanArbStack(Stack):
         fargate_sg.add_ingress_rule(
             peer=alb.connections.security_groups[0],
             connection=ec2.Port.tcp(8000),
-            description="ALB → backend",
+            description="ALB to backend",
         )
         if dashboard_service is not None:
             fargate_sg.add_ingress_rule(
                 peer=alb.connections.security_groups[0],
                 connection=ec2.Port.tcp(8501),
-                description="ALB → dashboard",
+                description="ALB to dashboard",
             )
 
         # -----------------------------------------------------------------
@@ -832,7 +834,7 @@ class HimalayanArbStack(Stack):
                 f"{prefix}Rule{id_suffix}",
                 rule_name=f"{name_prefix}-{id_suffix.lower()}",
                 schedule=events.Schedule.expression(schedule_expr),
-                description=f"{name_prefix} {id_suffix} — worker {' '.join(command)}",
+                description=f"{name_prefix} {id_suffix} - worker {' '.join(command)}",
             )
             rule.add_target(
                 targets.EcsTask(

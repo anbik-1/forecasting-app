@@ -25,6 +25,9 @@ cdk.out/
 # cdk.context.json caches account-scoped lookups (AZs) + embeds the account id;
 # kept out of git. It is regenerated on synth/deploy when creds are present.
 cdk.context.json
+# Transient deploy artifacts (logs + outputs embed account-specific ARNs).
+deploy_phase*.log
+cdk-outputs.json
 
 # --- Env / secrets ---
 .env
