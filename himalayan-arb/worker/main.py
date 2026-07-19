@@ -15,6 +15,7 @@ Task table
 | ``alerts``    | Runs ``scripts.run_alerts.main``.                          |
 | ``backtest``  | Runs ``scripts.run_backtest.main``.                        |
 | ``scheduler`` | Runs the in-process ``worker.scheduler`` daemon (local-dev)|
+| ``migrate``   | ``alembic upgrade head`` + seed reference data (one-off).  |
 +---------------+------------------------------------------------------------+
 
 All configuration flows through :class:`shared.config.Config` — no hardcoded
@@ -28,7 +29,16 @@ import logging
 import sys
 from collections.abc import Callable
 
-_TASKS = ("ingest", "extract", "reconcile", "forecast", "alerts", "backtest", "scheduler")
+_TASKS = (
+    "ingest",
+    "extract",
+    "reconcile",
+    "forecast",
+    "alerts",
+    "backtest",
+    "scheduler",
+    "migrate",
+)
 
 _log = logging.getLogger(__name__)
 
@@ -117,6 +127,31 @@ def _dispatch_scheduler(_: argparse.Namespace) -> int:
     return 0
 
 
+def _dispatch_migrate(_: argparse.Namespace) -> int:
+    """Bring the DB to head (alembic) then seed reference data (idempotent).
+
+    Run as a one-off Fargate task after deploy (``--task migrate``). Alembic's
+    ``env.py`` resolves the URL from :class:`shared.config.Config`, which in AWS
+    assembles the Aurora ``postgresql+psycopg://`` URL from the RDS_* task-def
+    vars. ``alembic.ini`` uses ``script_location = %(here)s`` so it is
+    self-locating regardless of CWD.
+    """
+    from pathlib import Path
+
+    from alembic import command
+    from alembic.config import Config as AlembicConfig
+
+    ini_path = Path(__file__).resolve().parent.parent / "migrations" / "alembic.ini"
+    _log.info("worker.migrate.alembic_upgrade ini=%s", ini_path)
+    command.upgrade(AlembicConfig(str(ini_path)), "head")
+
+    # Seed reference data + event calendar. init_db is idempotent; its
+    # create_all is a no-op against the just-migrated schema.
+    from scripts.init_db import main as init_db_main
+
+    return int(init_db_main() or 0)
+
+
 _DISPATCH: dict[str, Callable[[argparse.Namespace], int]] = {
     "ingest": _dispatch_ingest,
     "extract": _dispatch_extract,
@@ -125,6 +160,7 @@ _DISPATCH: dict[str, Callable[[argparse.Namespace], int]] = {
     "alerts": _dispatch_alerts,
     "backtest": _dispatch_backtest,
     "scheduler": _dispatch_scheduler,
+    "migrate": _dispatch_migrate,
 }
 
 

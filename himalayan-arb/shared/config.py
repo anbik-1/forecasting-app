@@ -49,11 +49,17 @@ from __future__ import annotations
 
 import os
 from typing import Any, Literal
+from urllib.parse import quote_plus
 
-from pydantic import Field, SecretStr
+from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from shared.exceptions import ConfigurationError
+
+#: Default local SQLite URL. Also the sentinel the RDS-assembly validator uses
+#: to decide whether DB_URL was left unset (Aurora URL assembled) or explicitly
+#: overridden (respected as-is).
+_DEFAULT_SQLITE_URL = "sqlite:///./data/himalayan.db"
 
 
 class Config(BaseSettings):
@@ -68,13 +74,47 @@ class Config(BaseSettings):
 
     # ------------------------------------------------------------------ storage
     db_url: str = Field(
-        default="sqlite:///./data/himalayan.db",
+        default=_DEFAULT_SQLITE_URL,
         description=(
             "SQLAlchemy connection URL. Defaults to a local SQLite file under "
-            "./data/. Set to postgresql://user:pass@host:5432/dbname to run "
-            "against Postgres (docker-compose provides one)."
+            "./data/. Set to postgresql+psycopg://user:pass@host:5432/dbname to "
+            "run against Postgres (docker-compose provides one). In AWS this is "
+            "assembled automatically from the RDS_* vars below when left at the "
+            "SQLite default (see the model validator)."
         ),
     )
+    # Aurora/RDS connection parts, injected by the CDK Fargate task defs
+    # (endpoint/port/database as env; username/password as Secrets-Manager-backed
+    # secrets). When present and DB_URL is left at its SQLite default, the
+    # validator below assembles a postgresql+psycopg:// URL from them. Kept as
+    # discrete fields (not a hardcoded URL) per the zero-hardcoded-values rule.
+    rds_cluster_endpoint: str | None = Field(default=None)
+    rds_port: int = Field(default=5432)
+    rds_database: str | None = Field(default=None)
+    rds_username: str | None = Field(default=None)
+    rds_password: SecretStr | None = Field(default=None)
+
+    @model_validator(mode="after")
+    def _assemble_db_url_from_rds(self) -> "Config":
+        """Assemble a Postgres URL from the RDS_* parts when DB_URL is unset.
+
+        Fires only when ``db_url`` is still the SQLite default AND an RDS
+        endpoint is present (the AWS Fargate case). An explicitly set ``DB_URL``
+        always wins — this never overrides an operator-provided URL.
+        """
+        if self.db_url == _DEFAULT_SQLITE_URL and self.rds_cluster_endpoint:
+            if not (self.rds_username and self.rds_password and self.rds_database):
+                raise ConfigurationError(
+                    "RDS_CLUSTER_ENDPOINT is set but RDS_USERNAME / RDS_PASSWORD / "
+                    "RDS_DATABASE are incomplete — cannot assemble the Aurora URL."
+                )
+            user = quote_plus(self.rds_username)
+            pwd = quote_plus(self.rds_password.get_secret_value())
+            self.db_url = (
+                f"postgresql+psycopg://{user}:{pwd}@"
+                f"{self.rds_cluster_endpoint}:{self.rds_port}/{self.rds_database}"
+            )
+        return self
 
     # ------------------------------------------------------------------ runtime
     log_level: str = Field(

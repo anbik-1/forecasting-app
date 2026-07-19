@@ -148,6 +148,12 @@ class HimalayanArbStack(Stack):
         rds_min_capacity: float = 0.5,
         rds_max_capacity: float = 2.0,
         bedrock_enabled: bool = False,
+        llm_provider: str | None = None,
+        bedrock_model_id: str | None = None,
+        bedrock_provider: str | None = None,
+        bedrock_model_label: str | None = None,
+        bedrock_structured_output_method: str | None = None,
+        service_desired_count: int = 1,
         hosted_zone_id: str | None = None,
         domain_name: str | None = None,
         acm_cert_arn: str | None = None,
@@ -338,7 +344,7 @@ class HimalayanArbStack(Stack):
             f"{prefix}WorkerRepo",
             repository_name=f"{name_prefix}-worker",
             image_scan_on_push=True,
-            image_tag_mutability=ecr.TagMutability.IMMUTABLE,
+            image_tag_mutability=ecr.TagMutability.MUTABLE,
             removal_policy=self._removal_policy(),
             empty_on_delete=self.stage != "prod",
             lifecycle_rules=[
@@ -355,7 +361,7 @@ class HimalayanArbStack(Stack):
             f"{prefix}BackendRepo",
             repository_name=f"{name_prefix}-backend",
             image_scan_on_push=True,
-            image_tag_mutability=ecr.TagMutability.IMMUTABLE,
+            image_tag_mutability=ecr.TagMutability.MUTABLE,
             removal_policy=self._removal_policy(),
             empty_on_delete=self.stage != "prod",
             lifecycle_rules=[
@@ -374,7 +380,7 @@ class HimalayanArbStack(Stack):
                 f"{prefix}DashboardRepo",
                 repository_name=f"{name_prefix}-dashboard",
                 image_scan_on_push=True,
-                image_tag_mutability=ecr.TagMutability.IMMUTABLE,
+                image_tag_mutability=ecr.TagMutability.MUTABLE,
                 removal_policy=self._removal_policy(),
                 empty_on_delete=self.stage != "prod",
                 lifecycle_rules=[
@@ -553,8 +559,35 @@ class HimalayanArbStack(Stack):
             "RDS_DATABASE": "himalayan",
             "EXTERNAL_KEYS_SECRET_ARN": external_secret.secret_arn,
         }
+        # LLM provider wiring — without this the containers fall back to the
+        # mock client (get_llm_client sees no provider/key). These are
+        # non-secret identifiers (the inference-profile ARN is account-internal),
+        # so they ride in env, not Secrets Manager. Injected only when the
+        # operator selects a provider via context.
+        if llm_provider:
+            common_env["LLM_PROVIDER"] = llm_provider
+        if bedrock_model_id:
+            common_env["BEDROCK_MODEL_ID"] = bedrock_model_id
+        if bedrock_provider:
+            common_env["BEDROCK_PROVIDER"] = bedrock_provider
+        if bedrock_model_label:
+            common_env["BEDROCK_MODEL_LABEL"] = bedrock_model_label
+        if bedrock_structured_output_method:
+            common_env["BEDROCK_STRUCTURED_OUTPUT_METHOD"] = (
+                bedrock_structured_output_method
+            )
+
         common_secrets: dict[str, ecs.Secret] = {}
         if rds_cluster.secret is not None:
+            # Individual fields → env vars the app reads to assemble the
+            # postgresql+psycopg:// URL (shared.config assembles DB_URL from
+            # these). The whole-JSON secret is kept for any future consumer.
+            common_secrets["RDS_USERNAME"] = ecs.Secret.from_secrets_manager(
+                rds_cluster.secret, "username"
+            )
+            common_secrets["RDS_PASSWORD"] = ecs.Secret.from_secrets_manager(
+                rds_cluster.secret, "password"
+            )
             common_secrets["RDS_CREDENTIALS_JSON"] = ecs.Secret.from_secrets_manager(
                 rds_cluster.secret
             )
@@ -621,7 +654,7 @@ class HimalayanArbStack(Stack):
             service_name=f"{name_prefix}-backend",
             cluster=cluster,
             task_definition=backend_task_def,
-            desired_count=1,
+            desired_count=service_desired_count,
             assign_public_ip=False,
             vpc_subnets=ec2.SubnetSelection(
                 subnet_type=ec2.SubnetType.PRIVATE_WITH_EGRESS
@@ -668,7 +701,7 @@ class HimalayanArbStack(Stack):
                 service_name=f"{name_prefix}-dashboard",
                 cluster=cluster,
                 task_definition=dashboard_task_def,
-                desired_count=1,
+                desired_count=service_desired_count,
                 assign_public_ip=False,
                 vpc_subnets=ec2.SubnetSelection(
                     subnet_type=ec2.SubnetType.PRIVATE_WITH_EGRESS

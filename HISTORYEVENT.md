@@ -4,6 +4,42 @@ A running log of notable changes made with Claude Code. Newest entries on top.
 
 ---
 
+## 2026-07-18 — AWS deploy readiness: fix blockers so the stack is functional
+
+**Why:** Preparing a real `cdk deploy`. A stack map found the deployed app would
+come up **non-functional** (containers used ephemeral in-container SQLite + the
+mock LLM) and the first deploy would deadlock on empty ECR. Fixed all of it.
+
+**Changes:**
+- `shared/config.py` — added `rds_cluster_endpoint/port/database/username/password`
+  fields + a `model_validator` that assembles a `postgresql+psycopg://` URL from
+  them when `DB_URL` is left at the SQLite default (an explicit `DB_URL` always
+  wins). Fixes the app AND alembic (both read `Config.db_url`).
+- `pyproject.toml` — added `psycopg[binary]>=3.2` (Postgres driver; libpq already
+  in the images).
+- `infra/stacks/himalayan_arb_stack.py` — inject `RDS_USERNAME`/`RDS_PASSWORD` as
+  ECS secrets (from the Aurora secret); inject `LLM_PROVIDER`/`BEDROCK_*` env into
+  all task defs (else containers fall back to the mock); ECR repos `IMMUTABLE` →
+  `MUTABLE` (so `:latest` re-push works); new `service_desired_count` param (deploy
+  at 0 first so services create without an image, then scale to 1).
+- `infra/app.py` — read `llm_provider`/`bedrock_*`/`service_desired_count` context;
+  auto-enable the Bedrock IAM grant when `llm_provider=bedrock`.
+- `worker/main.py` — new `--task migrate` (runs `alembic upgrade head` + idempotent
+  seed) for a one-off post-deploy ECS task.
+- `infra/tests/test_stack.py` — fixed a pre-existing harness bug (`to_json()` now
+  returns a dict, not a str — it had been erroring 12 tests); updated the ECR test
+  to assert MUTABLE; applied universal tags in the fixture; excluded CDK-synth
+  artifacts (asset bucket, awslogs-region, exec-ARN) from the no-hardcoded-literal
+  scans. **33 infra tests green.**
+- `tests/test_config_rds.py` — new: RDS→DB_URL assembly (encoding, explicit-wins,
+  incomplete-parts error). **Main suite 309 green.**
+
+Validated with `cdk synth` (dev, bedrock/mistral): template confirmed to carry the
+LLM env (×3 task defs), RDS secrets (×3), MUTABLE ECR, and auto-granted Bedrock IAM.
+Deploy (bootstrap → deploy@0 → build/push images → deploy@1 → migrate) is the next step.
+
+---
+
 ## 2026-07-18 — Agmarknet: investigated no-key options, DEFERRED (no code change)
 
 **Why:** No `AGMARKNET_API_KEY` (data.gov.in sign-up failing). Explored getting

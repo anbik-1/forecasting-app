@@ -19,6 +19,9 @@ classifiers = [
 dependencies = [
     "sqlalchemy==2.0.36",
     "alembic==1.14.0",
+    # Postgres driver (psycopg3) — used when DB_URL / the assembled Aurora URL
+    # targets postgresql+psycopg://. Native libpq is installed in the images.
+    "psycopg[binary]>=3.2",
     "httpx==0.28.1",
     "beautifulsoup4==4.13.3",
     "lxml==5.3.0",

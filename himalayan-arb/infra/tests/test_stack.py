@@ -54,7 +54,7 @@ def app() -> "cdk.App":  # type: ignore[name-defined]
 @pytest.fixture(scope="module")
 def stack(app) -> "HimalayanArbStack":
     # Provide an explicit environment so cluster-instance ARNs etc. resolve.
-    return HimalayanArbStack(
+    workload = HimalayanArbStack(
         app,
         "HimalayanArb-dev-test",
         env=cdk.Environment(account="123456789012", region="us-east-1"),
@@ -64,6 +64,12 @@ def stack(app) -> "HimalayanArbStack":
         include_dashboard=True,
         alarm_email="ops@example.com",
     )
+    # The universal tags are applied at the app level in infra.app.build_app();
+    # mirror that here so the tag assertions exercise the real tag set.
+    cdk.Tags.of(workload).add("Project", "himalayan-arb")
+    cdk.Tags.of(workload).add("Stage", "dev")
+    cdk.Tags.of(workload).add("ManagedBy", "CDK")
+    return workload
 
 
 @pytest.fixture(scope="module")
@@ -73,7 +79,32 @@ def template(stack) -> "assertions.Template":  # type: ignore[name-defined]
 
 @pytest.fixture(scope="module")
 def template_json(template) -> dict:
-    return json.loads(template.to_json())
+    # Newer aws-cdk-lib returns a dict from to_json(); older returns a JSON
+    # string. Handle both so the suite runs across CDK versions.
+    raw = template.to_json()
+    return raw if isinstance(raw, dict) else json.loads(raw)
+
+
+# CDK inlines the account/region into several of its OWN synthesized artifacts
+# when the stack is given a concrete env — these are CDK plumbing, not
+# stack-author hardcoding, so they're stripped before scanning for stray
+# literals. Covered:
+#   * bootstrap asset bucket ``cdk-<qualifier>-assets-<account>-<region>``
+#     (auto-delete-objects custom-resource Lambda)
+#   * ``"awslogs-region": "<region>"`` — the ECS awslogs log-driver
+#   * ``:ecs:<region>:`` inside the CDK execute-command grant ARN
+_CDK_SYNTH_ARTIFACTS = [
+    re.compile(r"cdk-[0-9a-z]+-assets-\d{12}-[a-z0-9-]+"),
+    re.compile(r'"awslogs-region": "[a-z]{2}-[a-z]+-\d+"'),
+    re.compile(r":ecs:[a-z]{2}-[a-z]+-\d+:"),
+]
+
+
+def _stack_authored_resources_json(template_json: dict) -> str:
+    out = json.dumps(template_json.get("Resources", {}))
+    for pat in _CDK_SYNTH_ARTIFACTS:
+        out = pat.sub("", out)
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -248,7 +279,7 @@ def test_bucket_names_are_stage_and_account_templated(template_json: dict) -> No
 # ---------------------------------------------------------------------------
 
 
-def test_ecr_repos_have_scan_on_push_and_immutable_tags(template_json: dict) -> None:
+def test_ecr_repos_have_scan_on_push_and_mutable_tags(template_json: dict) -> None:
     repos = [
         r
         for r in template_json["Resources"].values()
@@ -260,8 +291,11 @@ def test_ecr_repos_have_scan_on_push_and_immutable_tags(template_json: dict) -> 
         assert props.get("ImageScanningConfiguration", {}).get("ScanOnPush") is True, (
             f"ECR repo scan-on-push disabled: {props}"
         )
-        assert props.get("ImageTagMutability") == "IMMUTABLE", (
-            f"ECR repo tags are not immutable: {props}"
+        # MUTABLE by design: the task defs pin the ``:latest`` tag, so re-pushing
+        # ``latest`` on every deploy requires mutable tags (an IMMUTABLE repo
+        # rejects the second push). See himalayan_arb_stack ECR block.
+        assert props.get("ImageTagMutability") == "MUTABLE", (
+            f"ECR repo tags should be MUTABLE (latest re-push): {props}"
         )
 
 
@@ -373,7 +407,7 @@ def test_no_hardcoded_region_literal_in_template(template_json: dict) -> None:
     """
     # Serialise Resources only — CDKMetadata is CDK bookkeeping and legitimately
     # embeds an SSM parameter that mentions region-name discovery.
-    resources_json = json.dumps(template_json.get("Resources", {}))
+    resources_json = _stack_authored_resources_json(template_json)
     # There is no legitimate reason for a region name to appear in Resources
     # (all cross-region ARNs go through Fn::Sub / Fn::Join with AWS::Region).
     forbidden_patterns = [
@@ -396,7 +430,7 @@ def test_no_hardcoded_account_literal_in_template(template_json: dict) -> None:
     """The synth-time account (123456789012 in this test) never appears as a
     raw string in resources — all account references go through
     ``Fn::Sub`` / ``Ref: AWS::AccountId``."""
-    resources_json = json.dumps(template_json.get("Resources", {}))
+    resources_json = _stack_authored_resources_json(template_json)
     # 12-digit standalone number check.  Buckets etc. use Fn::Join so this
     # digit-run should NOT appear literally.
     match = re.search(r"(?<!\d)123456789012(?!\d)", resources_json)

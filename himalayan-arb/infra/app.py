@@ -172,6 +172,16 @@ def build_app() -> cdk.App:
 
     stack_name = f"HimalayanArb-{stage}"
 
+    # LLM provider selection for the deployed containers. Passing
+    # ``-c llm_provider=bedrock`` both injects the runtime env AND implies the
+    # Bedrock IAM grant (so the operator doesn't have to also set
+    # bedrock_enabled). An explicit ``-c bedrock_enabled=true`` still works on
+    # its own (e.g. to grant IAM ahead of wiring the env).
+    llm_provider = _get_context(app, "llm_provider")
+    bedrock_enabled = _as_bool(_get_context(app, "bedrock_enabled"), default=False) or (
+        str(llm_provider).lower() == "bedrock"
+    )
+
     workload = HimalayanArbStack(
         app,
         stack_name,
@@ -182,7 +192,17 @@ def build_app() -> cdk.App:
         rds_max_capacity=float(
             _get_context(app, "rds_max_capacity", 8.0 if stage == "prod" else 2.0)
         ),
-        bedrock_enabled=_as_bool(_get_context(app, "bedrock_enabled"), default=False),
+        bedrock_enabled=bedrock_enabled,
+        llm_provider=llm_provider,
+        bedrock_model_id=_get_context(app, "bedrock_model_id"),
+        bedrock_provider=_get_context(app, "bedrock_provider"),
+        bedrock_model_label=_get_context(app, "bedrock_model_label"),
+        bedrock_structured_output_method=_get_context(
+            app, "bedrock_structured_output_method"
+        ),
+        # First deploy uses 0 (ECR is empty, so no image to pull); push images,
+        # then redeploy at the default 1 to bring the services up.
+        service_desired_count=int(_get_context(app, "service_desired_count", 1)),
         hosted_zone_id=_get_context(app, "hosted_zone_id"),
         domain_name=_get_context(app, "domain_name"),
         acm_cert_arn=_get_context(app, "acm_cert_arn"),

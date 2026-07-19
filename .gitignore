@@ -22,6 +22,9 @@ htmlcov/
 # --- CDK ---
 cdk.out/
 .cdk.staging/
+# cdk.context.json caches account-scoped lookups (AZs) + embeds the account id;
+# kept out of git. It is regenerated on synth/deploy when creds are present.
+cdk.context.json
 
 # --- Env / secrets ---
 .env
